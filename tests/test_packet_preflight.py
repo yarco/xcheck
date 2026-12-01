@@ -268,7 +268,7 @@ class PacketPreflightEndToEnd(unittest.TestCase):
         # Omit --skip-capacity to verify preflight refuses before capacity/admission checks.
         refused = self.xcheck(
             "run", "--base", str(self.base), "--orch", "other",
-            "--lanes", "codex:gpt-6.2-sol:high,agy:gemini-3.8-flash:high",
+            "--lanes", "codex:gpt-6.2-sol:high,agy:gemini-4-hydrogen:high",
             "--mode", "headless", capacity="reserve-low",
         )
         self.assertEqual(refused.returncode, 2, refused.stdout + refused.stderr)

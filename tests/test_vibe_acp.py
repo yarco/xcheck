@@ -147,11 +147,11 @@ class DefaultRosterReport(unittest.TestCase):
     def test_only_selected_default_lanes_are_reported_as_default_roster_problems(self):
         from types import SimpleNamespace
         from xcheck import run
-        flash = Lane("agy", "gemini-3.8-flash", "high")
-        lanes = {lane.name: lane for lane in (*adapters.DEFAULT_ROSTER, flash)}
+        hydrogen = Lane("agy", "gemini-4-hydrogen", "high")
+        lanes = {lane.name: lane for lane in (*adapters.DEFAULT_ROSTER, hydrogen)}
         r = SimpleNamespace(lanes=lanes)
         self.assertTrue(all(run._is_default_lane(r, lane.name) for lane in adapters.DEFAULT_ROSTER))
-        self.assertFalse(run._is_default_lane(r, flash.name), "an added opt-in lane is not default roster")
+        self.assertFalse(run._is_default_lane(r, hydrogen.name), "an added opt-in lane is not default roster")
 
     def test_a_lane_queued_on_a_busy_pool_counts_as_admitted(self):
         from types import SimpleNamespace
@@ -237,11 +237,11 @@ class DefaultRosterReport(unittest.TestCase):
         from xcheck import files, run, validate
         custom_vibe = Lane("vibe", "zai-glm-5-3", "high")
         codex = adapters.DEFAULT_ROSTER[0]
-        flash = Lane("agy", "gemini-3.8-flash", "high")
+        hydrogen = Lane("agy", "gemini-4-hydrogen", "high")
         with tempfile.TemporaryDirectory() as tmp:
             base = Path(tmp)
             # 1) Persisted roster_default wins over later DEFAULT_ROSTER changes.
-            r = files.Run(base=base, lanes={custom_vibe.name: custom_vibe, codex.name: codex, flash.name: flash},
+            r = files.Run(base=base, lanes={custom_vibe.name: custom_vibe, codex.name: codex, hydrogen.name: hydrogen},
                           contract=validate.Contract("PROOF", "t", "RESULT_COMPLETE"),
                           web=True, idle=0, cap=None, mode="headless", orch="other",
                           started="now", panes={}, herdr={},
@@ -252,7 +252,7 @@ class DefaultRosterReport(unittest.TestCase):
             with patch.object(adapters, "DEFAULT_ROSTER", (codex,)):
                 self.assertTrue(run._is_default_lane(reloaded, custom_vibe.name))
                 self.assertFalse(run._is_default_lane(reloaded, codex.name))
-                self.assertFalse(run._is_default_lane(reloaded, flash.name))
+                self.assertFalse(run._is_default_lane(reloaded, hydrogen.name))
 
             # 2) Explicit empty roster_default stays empty (not treated as legacy).
             empty_base = Path(tmp) / "empty"
@@ -273,7 +273,7 @@ class DefaultRosterReport(unittest.TestCase):
             legacy = files.Run.load(empty_base)
             self.assertIsNone(legacy.roster_default)
             self.assertTrue(run._is_default_lane(legacy, codex.name))
-            self.assertFalse(run._is_default_lane(legacy, flash.name))
+            self.assertFalse(run._is_default_lane(legacy, hydrogen.name))
 
     def test_detach_reports_default_lanes_still_in_admission_probe_after_window(self):
         import io

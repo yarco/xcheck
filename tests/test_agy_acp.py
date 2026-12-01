@@ -16,8 +16,8 @@ import test_xcheck as support  # noqa: E402
 from xcheck import adapters, pools  # noqa: E402
 
 FIX = support.FIX
-LANE = "agy-gemini-3.8-flash-high"
-PEER = adapters.Lane("agy", "gemini-3.8-flash", "high")
+LANE = "agy-gemini-4-hydrogen-high"
+PEER = adapters.Lane("agy", "gemini-4-hydrogen", "high")
 
 
 def read(lines) -> adapters.Reader:
@@ -514,14 +514,14 @@ class Reader(unittest.TestCase):
 
 class Quoting(unittest.TestCase):
     def test_gemini_pro_is_never_a_lane(self):
-        for spec in ("agy:gemini-3.1-pro-high", "agy:gemini-pro", "agy:gemini-3.8-pro"):
+        for spec in ("agy:gemini-3.1-pro-high", "agy:gemini-pro", "agy:gemini-4-pro"):
             with self.assertRaisesRegex(ValueError, "never"):
                 adapters.parse_lane(spec)
-        adapters.parse_lane("agy:gemini-3.8-flash")
+        adapters.parse_lane("agy:gemini-4-hydrogen")
 
     def test_a_missing_acpx_names_the_nvm_remedy(self):
         with patch.object(adapters.shutil, "which", return_value=None):
-            reason = adapters.unavailable(adapters.parse_lane("agy:gemini-3.8-flash"))
+            reason = adapters.unavailable(adapters.parse_lane("agy:gemini-4-hydrogen"))
         self.assertIn("acpx is not on PATH", reason)
         self.assertIn("nvm Node's npm", reason)
 
@@ -570,7 +570,7 @@ class Lanes(unittest.TestCase):
     xcheck = support.EndToEnd.xcheck
     second_base = support.EndToEnd.second_base
 
-    def agy(self, mode="ok", env=None, lanes=f"agy:gemini-3.8-flash:high"):
+    def agy(self, mode="ok", env=None, lanes=f"agy:gemini-4-hydrogen:high"):
         p = self.xcheck("run", "--base", str(self.base), "--orch", "other", "--lanes", lanes,
                         "--mode", "headless", "--skip-capacity", mode=mode, env_extra=env)
         self.assertEqual(p.returncode, 0, p.stderr + p.stdout)
@@ -650,7 +650,7 @@ class Lanes(unittest.TestCase):
 
     def test_dead_runner_recovers_acp_completion_and_checks_acpx_cwd(self):
         from xcheck import files, run
-        peer = adapters.Lane("agy", "gemini-3.8-flash", "high")
+        peer = adapters.Lane("agy", "gemini-4-hydrogen", "high")
         good = f"1) VERDICT: The contract holds.\n6) PROOF: {support.TOKEN}\nRESULT_COMPLETE\n"
         for complete in (False, True):
             with self.subTest(complete=complete):
@@ -726,7 +726,7 @@ class Lanes(unittest.TestCase):
             config.write_text(text)
             with patch.object(adapters, "ACPX_CONFIG", config), \
                     patch.dict(os.environ, {"PATH": f"{self.bin}:{os.environ['PATH']}"}):
-                self.assertIn(expected, adapters.unavailable(adapters.Lane("agy", "gemini-3.8-flash", "high")))
+                self.assertIn(expected, adapters.unavailable(adapters.Lane("agy", "gemini-4-hydrogen", "high")))
 
     def test_acpx_config_must_be_an_object(self):
         config = self.root / "acpx-config.json"
@@ -734,7 +734,7 @@ class Lanes(unittest.TestCase):
             config.write_text(text)
             with self.subTest(text=text), patch.object(adapters, "ACPX_CONFIG", config), \
                     patch.dict(os.environ, {"PATH": f"{self.bin}:{os.environ['PATH']}"}):
-                self.assertIn("object", adapters.unavailable(adapters.Lane("agy", "gemini-flash-agent")))
+                self.assertIn("object", adapters.unavailable(adapters.Lane("agy", "gemini-4-hydrogen")))
 
     def test_doctor_quotes_its_agent_and_scrubs_the_lane_environment(self):
         from xcheck import agy
@@ -743,8 +743,8 @@ class Lanes(unittest.TestCase):
                 patch.dict(os.environ, {"ACPX_AUTH_TOKEN": "synthetic", "TEST_API_KEY": "synthetic"}), \
                 patch.object(adapters, "agy_login"), \
                 patch.object(agy.subprocess, "run") as execute:
-            execute.return_value = subprocess.CompletedProcess([], 1, refusal("Available models: gemini-flash-agent"), "")
-            self.assertEqual(agy.inventory(), agy.Inventory(("gemini-flash-agent",)))
+            execute.return_value = subprocess.CompletedProcess([], 1, refusal("Available models: gemini-4-hydrogen"), "")
+            self.assertEqual(agy.inventory(), agy.Inventory(("gemini-4-hydrogen",)))
         argv = execute.call_args.args[0]
         self.assertEqual(shlex.split(argv[argv.index("--agent") + 1]), [str(server)])
         env = execute.call_args.kwargs["env"]
@@ -759,7 +759,7 @@ class Lanes(unittest.TestCase):
             self.assertEqual(agy.inventory(), agy.Inventory(tuple(support.AGY_LEVELS)))
 
     def test_a_model_probe_reads_its_thinking_levels_and_ends_before_any_prompt(self):
-        # Hydrogen is applied (it is not the server's default); Flash is the
+        # Hydrogen is applied (it is not the server's default); Neon is the
         # default, so acpx sends no model option and the levels come from
         # session/new. Either way the refused probe option ends the session.
         from xcheck import agy
@@ -773,7 +773,7 @@ class Lanes(unittest.TestCase):
         with patch.object(adapters, "AGY_ACP_SERVER", self.root / "agy-acp" / "agy_acp_server.par"), \
                 patch.dict(os.environ, {"PATH": f"{self.bin}:{os.environ['PATH']}"}), \
                 patch.object(agy.subprocess, "run", side_effect=run):
-            for model in ("gemini-4-hydrogen", "gemini-3.8-flash", "gemini-4-argon"):
+            for model in ("gemini-4-hydrogen", "gemini-4-neon", "gemini-4-argon"):
                 with self.subTest(model=model):
                     self.assertEqual(agy.inventory(model),
                                      agy.Inventory(tuple(support.AGY_LEVELS), support.AGY_LEVELS[model]))
@@ -796,7 +796,7 @@ class Lanes(unittest.TestCase):
         good = frames(applied, probe, refused)
         self.assertEqual(agy.parse(good, 1, "gemini-4-hydrogen"),
                          agy.Inventory(("gemini-4-hydrogen",), ("high", "xhigh")))
-        other = [dict(options[0], currentValue="gemini-3.8-flash"), options[1]]
+        other = [dict(options[0], currentValue="gemini-4-neon"), options[1]]
         cases = {
             "prompt sent": (frames(applied, probe, PROMPT, refused), 1),
             "prompt result only": (frames(applied, probe, rpc(id=4, result={"stopReason": "end_turn"}), refused), 1),
@@ -906,19 +906,19 @@ class Lanes(unittest.TestCase):
     def test_advertised_model_sentence_ignores_trailing_prose_and_space(self):
         from xcheck import agy
         for tail in [". Use --model to choose.", ".   "]:
-            text = refusal("Available models: gemini-3.8-flash-high, gemini-3.8-flash-low" + tail)
+            text = refusal("Available models: gemini-4-hydrogen-high, gemini-4-hydrogen-low" + tail)
             with self.subTest(tail=tail), patch.object(adapters, "agy_login"), \
                     patch.object(agy.subprocess, "run", return_value=subprocess.CompletedProcess([], 1, text, "")):
-                self.assertEqual(agy.inventory(), agy.Inventory(("gemini-3.8-flash-high", "gemini-3.8-flash-low")))
+                self.assertEqual(agy.inventory(), agy.Inventory(("gemini-4-hydrogen-high", "gemini-4-hydrogen-low")))
 
     def test_advertised_model_list_drops_the_sentence_period(self):
         from xcheck import agy
         text = refusal('Cannot apply --model "x": the ACP agent did not advertise that model. '
-                       'Available models: gemini-3.8-flash-high, gemini-3.8-flash-medium, gemini-3.8-flash-low.')
+                       'Available models: gemini-4-hydrogen-high, gemini-4-hydrogen-medium, gemini-4-hydrogen-low.')
         with patch.object(adapters, "agy_login"), \
                     patch.object(agy.subprocess, "run", return_value=subprocess.CompletedProcess([], 1, text, "")):
             self.assertEqual(agy.inventory(),
-                             agy.Inventory(("gemini-3.8-flash-high", "gemini-3.8-flash-medium", "gemini-3.8-flash-low")))
+                             agy.Inventory(("gemini-4-hydrogen-high", "gemini-4-hydrogen-medium", "gemini-4-hydrogen-low")))
 
 
 if __name__ == "__main__":

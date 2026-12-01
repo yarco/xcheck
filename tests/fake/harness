@@ -353,7 +353,7 @@ def review_turn(pid, server):
             "invalid": "### 1) VERDICT\nfine but no proof and no marker\n",
             "declined": "I cannot do this review.\nRESULT_INVALID\n"}.get(mode, good)
     if mode == "exec-error":
-        print("I0101 00:00:00.900000 1 proxy_server.py:106] Proxy extracted model from path: gemini-3.8-flash-high",
+        print("I0101 00:00:00.900000 1 proxy_server.py:106] Proxy extracted model from path: gemini-4-hydrogen-high",
               file=sys.stderr, flush=True)
         print("E0101 00:00:01.000000 1 proxy_server.py:222] Proxy failed to connect to CCPA API: "
               "Socket operation failed to CCPA API: Remote end closed connection without response",
@@ -406,13 +406,13 @@ if (kind == "agy_acp_server.par" or (kind in ("devin", "opencode") and "acp" in 
         path = Path("env.agy.json") if kind == "agy_acp_server.par" else Path(os.environ["FAKE_ENV_DUMP"]).with_suffix(f".{kind}.json")
         path.write_text(json.dumps(dict(os.environ)))  # Agy's Seatbelt: only the workspace
 
-    # Antigravity's ACP server 1.5.0: bare model ids in a `model` option, and a
+    # Antigravity's ACP server: bare model ids in a `model` option, and a
     # thinking level per model that it validates (FAKE_AGY_LEVELS overrides).
     agy_levels = json.loads(os.environ.get("FAKE_AGY_LEVELS") or "null") or {
         "gemini-4-neon": ["low", "medium", "high", "xhigh"],
-        "gemini-4-argon": ["low", "medium", "high"], "gemini-4-hydrogen": ["low", "medium", "high", "xhigh"],
-        "gemini-3.8-flash": ["low", "medium", "high"]}
-    agy_state = {"model": "gemini-3.8-flash", "thinking_level": "high"}
+        "gemini-4-argon": ["low", "medium", "high"],
+        "gemini-4-hydrogen": ["low", "medium", "high", "xhigh"]}
+    agy_state = {"model": "gemini-4-neon", "thinking_level": "high"}
 
     def agy_options():
         current = agy_state["model"]
@@ -433,7 +433,7 @@ if (kind == "agy_acp_server.par" or (kind in ("devin", "opencode") and "acp" in 
                     {"id": "model", "type": "select", "currentValue": offered[0], "options": [{"value": m} for m in offered]}]}})
                 continue
             result = {"sessionId": "s", "models": {
-                "currentModelId": selected if kind in ("devin", "grok") else "gemini-3.8-flash-high", "availableModels":
+                "currentModelId": selected if kind in ("devin", "grok") else f"{agy_state['model']}-{agy_state['thinking_level']}", "availableModels":
                     [{"modelId": selected}] if kind in ("devin", "grok") else [] if mode == "models-unavailable" else [
                     {"modelId": f"{m}-{level}"} for m, levels in agy_levels.items() for level in levels]}}
             if kind == "devin":

@@ -65,8 +65,7 @@ def grok_probe_log(tools=("read_file", "grep", "list_dir", "run_terminal_cmd",
 
 AGY_LEVELS = {"gemini-4-neon": ("low", "medium", "high", "xhigh"),
               "gemini-4-argon": ("low", "medium", "high"),
-              "gemini-4-hydrogen": ("low", "medium", "high", "xhigh"),
-              "gemini-3.8-flash": ("low", "medium", "high")}
+              "gemini-4-hydrogen": ("low", "medium", "high", "xhigh")}
 
 
 def vibe_offer(model=None, timeout=60.0):
@@ -118,13 +117,13 @@ class LaneNames(unittest.TestCase):
         self.assertEqual(Lane("codex", "gpt-6.2-sol", "high").name, "codex-gpt-6.2-sol-high")
         self.assertEqual(Lane("grok", "grok-4.7", "xhigh").name, "grok-4.7-xhigh")
         self.assertEqual(Lane("claude", "claude-opus-5-5", "high").name, "claude-opus-5-5-high")
-        self.assertEqual(Lane("agy", "gemini-3.8-flash", "high").name, "agy-gemini-3.8-flash-high")
+        self.assertEqual(Lane("agy", "gemini-4-hydrogen", "high").name, "agy-gemini-4-hydrogen-high")
         self.assertEqual(Lane("devin", "swe-2-max").name, "devin-swe-2-max")
         self.assertEqual(Lane("codex", "gpt-6.2-sol-high", "high").name, "codex-gpt-6.2-sol-high")
 
     def test_pools(self):
-        self.assertEqual(Lane("agy", "gemini-3.8-flash", "high").pool, "agy-gemini")
-        self.assertEqual(Lane("agy", "gemini-flash-agent").pool, "agy-gemini")
+        self.assertEqual(Lane("agy", "gemini-4-hydrogen", "high").pool, "agy-gemini")
+        self.assertEqual(Lane("agy", "gemini-4-neon").pool, "agy-gemini")
         self.assertEqual(Lane("grok", "grok-4.7", "xhigh").pool, "grok")
         self.assertEqual(Lane("devin", "swe-2-max").pool, "devin")
 
@@ -1174,7 +1173,7 @@ class Capacity(unittest.TestCase):
                          {"weekly GrokBuild 0": 83.0, "weekly credits": 80.0})
         report = self.fixture("agy-usage.json")
         self.assertEqual(report["num_turns"], 0)  # /usage is free
-        gemini = c.agy_windows(report["command"]["data"], "gemini-3.8-flash-high")
+        gemini = c.agy_windows(report["command"]["data"], "gemini-4-hydrogen")
         self.assertEqual(set(gemini), {"gemini-5h", "gemini-weekly"})
         argon = c.agy_windows(report["command"]["data"], "gemini-4-argon")
         self.assertEqual(set(argon), {"gemini-argon-wtu-weekly"})
@@ -1245,12 +1244,12 @@ class Capacity(unittest.TestCase):
     def test_capacity_command_and_run_count_pool_sharing_alike(self):
         from xcheck import capacity as c
         roster = adapters.DEFAULT_ROSTER
-        flash = Lane("agy", "gemini-3.8-flash", "high")
+        hydrogen = Lane("agy", "gemini-4-hydrogen", "high")
         self.assertEqual([lane for lane in roster if lane.kind == "agy"],
                          [Lane("agy", "gemini-4-neon", "high")])
-        self.assertEqual(c.sharing(flash, roster), 1)
-        self.assertEqual(c.reserve_for(flash, c.sharing(flash, roster)), 10)
-        self.assertEqual(c.reserve_for(flash, c.sharing(flash, (*roster, flash))), 15)
+        self.assertEqual(c.sharing(hydrogen, roster), 1)
+        self.assertEqual(c.reserve_for(hydrogen, c.sharing(hydrogen, roster)), 10)
+        self.assertEqual(c.reserve_for(hydrogen, c.sharing(hydrogen, (*roster, hydrogen))), 15)
 
     def test_tightest_window_must_exceed_the_reserve(self):
         from xcheck.capacity import judge
@@ -1261,8 +1260,8 @@ class Capacity(unittest.TestCase):
 
     def test_agy_reserve_grows_with_lanes_sharing_a_family(self):
         from xcheck.capacity import reserve_for
-        self.assertEqual(reserve_for(Lane("agy", "gemini-3.8-flash", "high"), 2), 15)
-        self.assertEqual(reserve_for(Lane("agy", "gemini-3.8-flash", "high"), 30), 90)
+        self.assertEqual(reserve_for(Lane("agy", "gemini-4-hydrogen", "high"), 2), 15)
+        self.assertEqual(reserve_for(Lane("agy", "gemini-4-hydrogen", "high"), 30), 90)
         self.assertEqual(reserve_for(Lane("grok", "grok-4.7", "low"), 3), 10)
 
     def test_an_invalid_window_cannot_hide_behind_a_valid_one(self):
@@ -1310,9 +1309,9 @@ class Capacity(unittest.TestCase):
         from xcheck.capacity import agy_windows
         data = {"groups": [{"buckets": [{"id": "gemini-weekly", "remaining_fraction": 0.0},
                                         {"id": "gemini-5h", "remaining_fraction": 1, "disabled": True}]}]}
-        self.assertEqual(agy_windows(data, "gemini-flash-agent"), {"gemini-weekly": 0.0})
+        self.assertEqual(agy_windows(data, "gemini-4-hydrogen"), {"gemini-weekly": 0.0})
         with self.assertRaises(KeyError):
-            agy_windows({"groups": []}, "gemini-flash-agent")
+            agy_windows({"groups": []}, "gemini-4-hydrogen")
 
     def test_manual_claude_reading_must_be_fresh(self):
         from datetime import datetime, timedelta, timezone
@@ -1720,7 +1719,7 @@ class EndToEnd(unittest.TestCase):
 
     def test_capacity_is_read_from_each_lanes_meter_before_spending(self):
         # The fake codex/agy answer the real meters (app-server, /usage).
-        lanes = "codex:gpt-6.2-sol:high,agy:gemini-3.8-flash:high"
+        lanes = "codex:gpt-6.2-sol:high,agy:gemini-4-hydrogen:high"
         for reading, expected in (("reserve-low", "skipped"), ("eligible", "done")):
             base = self.second_base()
             p = self.xcheck("run", "--base", str(base), "--orch", "other", "--lanes", lanes,
@@ -1744,7 +1743,7 @@ class EndToEnd(unittest.TestCase):
     def test_run_persists_roster_default_in_run_json(self):
         base = self.second_base()
         p = self.xcheck("run", "--base", str(base), "--orch", "other",
-                        "--lanes", "codex:gpt-6.2-sol:high,agy:gemini-3.8-flash:high",
+                        "--lanes", "codex:gpt-6.2-sol:high,agy:gemini-4-hydrogen:high",
                         "--mode", "headless", "--skip-capacity")
         self.assertEqual(p.returncode, 0, p.stderr)
         saved = json.loads((base / "run.json").read_text())
@@ -1836,7 +1835,7 @@ class EndToEnd(unittest.TestCase):
         stale = {"PWD": str(Path.home()), "OLDPWD": str(Path.home())}
         env = {**os.environ, **leak, **keep, **stale, **live_socket, "FAKE_ENV_DUMP": str(dump), "XCHECK_ROOT": str(self.root),
                "PATH": f"{self.bin}:{os.environ['PATH']}", "FAKE_MODE": "ok"}
-        lanes = "codex:gpt-6.2-sol:high,claude:claude-opus-5-5:high,grok:grok-4.7:xhigh,agy:gemini-3.8-flash:high,opencode:muse-spark-1.3-contributor-free,devin:swe-2-max"
+        lanes = "codex:gpt-6.2-sol:high,claude:claude-opus-5-5:high,grok:grok-4.7:xhigh,agy:gemini-4-hydrogen:high,opencode:muse-spark-1.3-contributor-free,devin:swe-2-max"
         p = subprocess.run([sys.executable, str(REPO / "bin" / "xcheck"), "run", "--base", str(self.base),
                             "--orch", "other", "--lanes", lanes, "--mode", "headless", "--skip-capacity"],
                            env=env, capture_output=True, text=True, timeout=60)
@@ -1912,9 +1911,9 @@ class EndToEnd(unittest.TestCase):
     def test_disjoint_pools_and_same_run_lanes_run_together(self):
         other = self.second_base()
         t0 = time.time()
-        self.detach(self.base, "agy:gemini-3.8-flash:high,agy:gemini-3.8-flash:medium", "slow")
+        self.detach(self.base, "agy:gemini-4-hydrogen:high,agy:gemini-4-hydrogen:medium", "slow")
         self.detach(other, "grok:grok-4.7:xhigh", "slow")
-        for base, lane in ((self.base, "agy-gemini-3.8-flash-high"), (self.base, "agy-gemini-3.8-flash-medium"),
+        for base, lane in ((self.base, "agy-gemini-4-hydrogen-high"), (self.base, "agy-gemini-4-hydrogen-medium"),
                            (other, "grok-4.7-xhigh")):
             self.assertEqual(self.lane_exit(base, lane)["status"], "done")
             self.assertNotIn("waiting for pool", (base / "lanes" / lane / "view.log").read_text())
@@ -1975,7 +1974,7 @@ class EndToEnd(unittest.TestCase):
 
     def test_every_lane_answers_in_its_final_message(self):
         p = self.xcheck("run", "--base", str(self.base), "--orch", "other", "--mode", "headless",
-                        "--skip-capacity", "--no-blind", "--lanes", "agy:gemini-3.8-flash:high,grok:grok-4.7:xhigh,"
+                        "--skip-capacity", "--no-blind", "--lanes", "agy:gemini-4-hydrogen:high,grok:grok-4.7:xhigh,"
                         "claude:claude-opus-5-5:high")
         self.assertEqual(p.returncode, 0, p.stderr)
         rows = {r["lane"]: r for r in json.loads((self.base / "STATUS.json").read_text())["lanes"]}

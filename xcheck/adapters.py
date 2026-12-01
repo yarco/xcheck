@@ -110,7 +110,7 @@ def parse_free_lanes(selectors) -> tuple[Lane, ...]:
 # Pinned add-ons and the externally maintained free roster. Free lanes may
 # also be selected per default run. `xcheck models` marks a ready row
 # `pinned` when it is here, else `--add` until the next refresh adds it.
-PINNED_OPT_IN = (Lane("agy", "gemini-3.8-flash", "high"),
+PINNED_OPT_IN = (Lane("agy", "gemini-4-hydrogen", "high"),
                  Lane("vibe", "mistral-large-4-0", "high"), Lane("vibe", "zai-glm-5-3", "high"))
 OPT_IN = (*PINNED_OPT_IN, *free_lanes())
 

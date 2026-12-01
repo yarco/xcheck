@@ -82,7 +82,7 @@ class BlindUnit(unittest.TestCase):
             l.name: l for l in (
                 adapters.parse_lane("codex:gpt-6.2-sol:high"),
                 adapters.parse_lane("agy:gemini-4-neon:high"),
-                adapters.parse_lane("agy:gemini-3.8-flash:high"),
+                adapters.parse_lane("agy:gemini-4-hydrogen:high"),
                 adapters.parse_lane("vibe:mistral-large-4-0:high"),
                 adapters.parse_lane("vibe:zai-glm-5-3:high"),
                 adapters.parse_lane("opencode:zai-coding-plan/glm-5.3"),
@@ -99,7 +99,7 @@ class BlindUnit(unittest.TestCase):
         self.assertTrue(all(bid.startswith("r-") and len(bid) == 10 for bid in ids))
         self.assertEqual(set(key["order"]), set(ids))
         self.assertEqual(key["lanes"]["agy-gemini-4-neon-high"]["family"], "gemini")
-        self.assertEqual(key["lanes"]["agy-gemini-3.8-flash-high"]["family"], "gemini")
+        self.assertEqual(key["lanes"]["agy-gemini-4-hydrogen-high"]["family"], "gemini")
         self.assertEqual(key["lanes"]["vibe-mistral-large-4-0-high"]["family"], "mistral")
         self.assertEqual(key["lanes"]["vibe-zai-glm-5-3-high"]["family"], "glm")
         self.assertEqual(key["lanes"]["opencode-zai-coding-plan-glm-5.3"]["family"], "glm")
@@ -143,14 +143,14 @@ class BlindUnit(unittest.TestCase):
         current = _make_run(self.base, [
             "codex:gpt-6.2-sol:high",
             "agy:gemini-4-neon:high",
-            "agy:gemini-3.8-flash:high",
+            "agy:gemini-4-hydrogen:high",
             "claude:claude-opus-5-5:high",
             "grok:grok-4.7:xhigh",
         ])
         _write_settled(current, "codex-gpt-6.2-sol-high", "done", text=GOOD_ANSWER, seconds=40,
                        reason="RESULT_COMPLETE; Codex MCP warning: dropped server")
         _write_settled(current, "agy-gemini-4-neon-high", "done", text=GOOD_ANSWER, seconds=180)
-        _write_settled(current, "agy-gemini-3.8-flash-high", "invalid", text=BAD_ANSWER, seconds=15,
+        _write_settled(current, "agy-gemini-4-hydrogen-high", "invalid", text=BAD_ANSWER, seconds=15,
                        reason="last line is not RESULT_COMPLETE; missing PROOF line; display unavailable: BrokenPipeError")
         _write_settled(current, "claude-opus-5-5-high", "done", text=GOOD_ANSWER, seconds=90,
                        reason="RESULT_COMPLETE; POLICY VIOLATION: mcp__paid__fetch succeeded",
@@ -261,7 +261,7 @@ class BlindEndToEnd(unittest.TestCase):
     xcheck = support.EndToEnd.xcheck
 
     def test_multi_lane_default_blind_end_to_end_and_reveal(self):
-        lanes = "codex:gpt-6.2-sol:high,claude:claude-opus-5-5:high,agy:gemini-3.8-flash:high,agy:gemini-3.8-flash:medium"
+        lanes = "codex:gpt-6.2-sol:high,claude:claude-opus-5-5:high,agy:gemini-4-hydrogen:high,agy:gemini-4-hydrogen:medium"
         p = self.xcheck("run", "--base", str(self.base), "--orch", "other",
                         "--lanes", lanes, "--mode", "headless", "--skip-capacity")
         self.assertEqual(p.returncode, 0, p.stdout + p.stderr)
@@ -306,7 +306,7 @@ class BlindEndToEnd(unittest.TestCase):
         data = json.loads(rev.stdout)
         self.assertEqual({r["status"] for r in data["lanes"]}, {"done"})
         self.assertEqual(set(data["correlation_groups"]["gemini"]),
-                         {"agy-gemini-3.8-flash-high", "agy-gemini-3.8-flash-medium"})
+                         {"agy-gemini-4-hydrogen-high", "agy-gemini-4-hydrogen-medium"})
         self.assertEqual((self.base / "STATUS.json").read_bytes(), before_status)
 
     def test_single_survivor_stays_blind_while_skip_is_named_immediately(self):

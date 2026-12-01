@@ -11,7 +11,7 @@ from unittest.mock import patch
 import test_xcheck as support
 from xcheck import adapters, capacity
 
-FLASH, ARGON = adapters.Lane("agy", "gemini-3.8-flash"), adapters.Lane("agy", "gemini-4-argon")
+HYDROGEN, ARGON = adapters.Lane("agy", "gemini-4-hydrogen"), adapters.Lane("agy", "gemini-4-argon")
 CODEX = adapters.Lane("codex", "gpt-6.2-sol", "high")
 
 
@@ -39,7 +39,7 @@ class RotateAgy(unittest.TestCase):
         cmd, log = rotator(self.root)
         with patch.object(capacity, "read", side_effect=AssertionError("no read")):
             with patch.object(capacity, "AGY_ROTATE", None):
-                self.assertIsNone(capacity.rotate_agy([FLASH, ARGON]))
+                self.assertIsNone(capacity.rotate_agy([HYDROGEN, ARGON]))
             with patch.object(capacity, "AGY_ROTATE", cmd):
                 self.assertIsNone(capacity.rotate_agy([CODEX]))
         self.assertEqual(calls(log), [])
@@ -47,13 +47,13 @@ class RotateAgy(unittest.TestCase):
     def test_an_account_with_quota_for_every_lane_is_left_alone(self):
         cmd, log = rotator(self.root)
         with patch.object(capacity, "AGY_ROTATE", cmd), patch.object(capacity, "read", self.reading(set())):
-            self.assertIsNone(capacity.rotate_agy([FLASH, ARGON, CODEX]))
+            self.assertIsNone(capacity.rotate_agy([HYDROGEN, ARGON, CODEX]))
         self.assertEqual(calls(log), [])
 
-    def test_a_short_argon_lane_asks_for_one_account_covering_flash_too(self):
+    def test_a_short_argon_lane_asks_for_one_account_covering_hydrogen_too(self):
         cmd, log = rotator(self.root)
         with patch.object(capacity, "AGY_ROTATE", cmd), patch.object(capacity, "read", self.reading({ARGON.name})):
-            result = capacity.rotate_agy([FLASH, ARGON, CODEX])
+            result = capacity.rotate_agy([HYDROGEN, ARGON, CODEX])
         need = "gemini-5h,gemini-argon-wtu-weekly,gemini-weekly"
         # Two lanes share the Agy pool, so the reserve is 5 + 5·2 = 15 %.
         self.assertEqual(calls(log), [["auto", "--need", need, "--above", "15"]])
@@ -62,16 +62,16 @@ class RotateAgy(unittest.TestCase):
     def test_a_forced_lane_is_neither_a_trigger_nor_a_requirement(self):
         cmd, log = rotator(self.root)
         with patch.object(capacity, "AGY_ROTATE", cmd), patch.object(capacity, "read", self.reading({ARGON.name})):
-            self.assertIsNone(capacity.rotate_agy([FLASH, ARGON], forced={ARGON.name}))
+            self.assertIsNone(capacity.rotate_agy([HYDROGEN, ARGON], forced={ARGON.name}))
         self.assertEqual(calls(log), [])
 
     def test_a_failing_or_missing_rotator_is_recorded_and_never_raises(self):
         cmd, _ = rotator(self.root, code=3)
-        with patch.object(capacity, "read", self.reading({FLASH.name})):
+        with patch.object(capacity, "read", self.reading({HYDROGEN.name})):
             with patch.object(capacity, "AGY_ROTATE", cmd):
-                self.assertEqual(capacity.rotate_agy([FLASH])["exit"], 3)
+                self.assertEqual(capacity.rotate_agy([HYDROGEN])["exit"], 3)
             with patch.object(capacity, "AGY_ROTATE", self.root / "absent"):
-                result = capacity.rotate_agy([FLASH])
+                result = capacity.rotate_agy([HYDROGEN])
         self.assertEqual(result["exit"], None)
         self.assertIn("did not finish", result["output"][0])
 
@@ -84,7 +84,7 @@ class RotationBeforeAdmission(unittest.TestCase):
         cmd, log = rotator(self.root)
         cfg = self.root / "local.json"
         cfg.write_text(json.dumps({"agy_rotate_command": str(cmd)}))
-        result = self.xcheck("run", "--base", str(self.base), "--orch", "other", "--lanes", "agy:gemini-3.8-flash:high",
+        result = self.xcheck("run", "--base", str(self.base), "--orch", "other", "--lanes", "agy:gemini-4-hydrogen:high",
                              "--mode", "headless", capacity="reserve-low", env_extra={"XCHECK_CONFIG": str(cfg)})
         self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
         self.assertEqual(calls(log), [["auto", "--need", "gemini-5h,gemini-weekly", "--above", "10"]])
@@ -97,7 +97,7 @@ class RotationBeforeAdmission(unittest.TestCase):
         cmd, log = rotator(self.root)
         cfg = self.root / "local.json"
         cfg.write_text(json.dumps({"agy_rotate_command": str(cmd)}))
-        result = self.xcheck("run", "--base", str(self.base), "--orch", "other", "--lanes", "agy:gemini-3.8-flash:high",
+        result = self.xcheck("run", "--base", str(self.base), "--orch", "other", "--lanes", "agy:gemini-4-hydrogen:high",
                              "--mode", "headless", "--skip-capacity", env_extra={"XCHECK_CONFIG": str(cfg)})
         self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
         self.assertEqual(calls(log), [])

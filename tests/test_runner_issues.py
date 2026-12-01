@@ -224,9 +224,9 @@ class ReportStartup(unittest.TestCase):
 
     def test_doctor_fails_an_agy_pin_the_acp_server_does_not_advertise(self):
         code, text = self.doctor(subprocess.CompletedProcess([], 0, self._version_json(), ''),
-                                 acp_models=['gemini-3.8-flash-low'])
+                                 acp_models=['gemini-4-hydrogen-low'])
         self.assertEqual(code, 1, text)
-        self.assertIn('FAIL agy model gemini-3.8-flash: model-unavailable: gemini-3.8-flash is not advertised by the ACP server', text)
+        self.assertIn('FAIL agy model gemini-4-hydrogen: model-unavailable: gemini-4-hydrogen is not advertised by the ACP server', text)
 
     def test_doctor_checks_an_agy_pin_effort_against_the_model_offer(self):
         ok = subprocess.CompletedProcess([], 0, self._version_json(), '')
