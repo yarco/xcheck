@@ -80,16 +80,26 @@ def inventory(model: str | None = None) -> Inventory | None:
         # Without a staged login the server would open browser sign-in, even
         # for this inventory-only probe. Never let it fall back to Keychain.
         try:
-            adapters.agy_login(home)
+            blob = adapters.agy_login(home)
+            egress_env, install_ids = adapters.agy_egress_config(blob)
+            adapters.seed_agy_installation_ids(home, install_ids)
         except adapters.Unavailable:
             return None
-        cmd = [shutil.which("acpx") or "acpx", "--agent", adapters._acpx_quote(str(adapters.AGY_ACP_SERVER)),
+        if adapters.AGY_EGRESS is not None:
+            uv = home / "uv"
+            uv.mkdir(exist_ok=True)
+            profile = adapters._agy_profile(Path(tmp) / "inv.sb", work, home, uv, loopback_network_only=True)
+            agent_cmd = " ".join(adapters._acpx_quote(a) for a in (
+                "/usr/bin/sandbox-exec", "-f", str(profile), str(adapters.AGY_ACP_SERVER)))
+        else:
+            agent_cmd = adapters._acpx_quote(str(adapters.AGY_ACP_SERVER))
+        cmd = [shutil.which("acpx") or "acpx", "--agent", agent_cmd,
                "--cwd", str(work), "--model", model or PROBE_MODEL, "--approve-all", "--no-terminal", "--no-fs",
                "--prompt-retries", "0", "--format", "json", "exec",
                *(["--config-option", f"{PROBE_OPTION}=none"] if model else []), "x"]
         try:
             spec = adapters.Launch(cmd, None, env_set={"GEMINI_HOME": str(home), "TMPDIR": str(home / "tmp"),
-                                                       **adapters.AGY_ENV})
+                                                       **adapters.AGY_ENV, **egress_env})
             out = subprocess.run(cmd, cwd=work, env=lane_env(spec, work), capture_output=True,
                                  text=True, timeout=120, stdin=subprocess.DEVNULL)
         except (OSError, subprocess.TimeoutExpired):

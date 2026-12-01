@@ -25,6 +25,7 @@ import math
 import os
 import re
 import select
+import shutil
 import signal
 import struct
 import subprocess
@@ -404,12 +405,24 @@ def _varint(data: bytes, index: int) -> tuple[int, int] | None:
 # ------------------------------------------------------------------ agy
 
 
+# Optional machine-local per-account egress helper (settings key agy_egress_command).
+AGY_EGRESS: Path | None = None
+
+
+def _agy_argv(args: list[str]) -> list[str]:
+    if AGY_EGRESS is None:
+        return ["agy", *args]
+    real = Path.home() / ".local/bin/agy"
+    agy_bin = str(real) if real.is_file() else (shutil.which("agy") or "agy")
+    return [str(AGY_EGRESS), "exec", "--mode", "strict", "--live-cli", "--seatbelt", "--", agy_bin, *args]
+
+
 def _agy(lane: Lane) -> dict[str, float]:
-    version = subprocess.run(["agy", "--version"], capture_output=True, text=True, timeout=TIMEOUT).stdout
+    version = subprocess.run(_agy_argv(["--version"]), capture_output=True, text=True, timeout=TIMEOUT).stdout
     parts = tuple(int(x) for x in re.findall(r"\d+", version)[:3])
     if len(parts) != 3 or parts < AGY_USAGE_SINCE:
         raise ValueError(f"agy {version.strip() or '?'} predates the zero-turn /usage command")
-    p = subprocess.run(["agy", "-p", "/usage", "--output-format", "json", "--print-timeout", "90s"],
+    p = subprocess.run(_agy_argv(["-p", "/usage", "--output-format", "json", "--print-timeout", "90s"]),
                        capture_output=True, timeout=AGY_TIMEOUT)
     if re.search(rb"select login method|not logged into antigravity", p.stdout + p.stderr, re.I):
         raise LoginRequired("Agy login required: run agy login")
@@ -444,7 +457,8 @@ def agy_windows(data: dict, model: str) -> dict[str, float]:
 # every needed bucket has more than PCT % left, else switches the whole account (ACP login and
 # the agy CLI login the meter reads) to one that does. Exit 0 = a qualifying login is current.
 AGY_ROTATE: Path | None = None
-ROTATE_TIMEOUT = 600.0
+ROTATE_TIMEOUT = 900.0
+ROTATE_TERM_GRACE = 30.0
 
 
 def rotate_agy(lanes, forced=()) -> dict | None:
@@ -462,9 +476,31 @@ def rotate_agy(lanes, forced=()) -> dict | None:
     above = max(reserve_for(l, sharing(l, lanes)) for l in agy)
     argv = [str(AGY_ROTATE), "auto", "--need", ",".join(need), "--above", f"{above:g}"]
     try:
-        p = subprocess.run(argv, capture_output=True, text=True, timeout=ROTATE_TIMEOUT, stdin=subprocess.DEVNULL)
-        code, out = p.returncode, p.stdout + p.stderr
-    except (OSError, subprocess.TimeoutExpired) as e:
+        proc = subprocess.Popen(argv, stdout=subprocess.PIPE, stderr=subprocess.PIPE,
+                                text=True, stdin=subprocess.DEVNULL, start_new_session=True)
+        try:
+            stdout, stderr = proc.communicate(timeout=ROTATE_TIMEOUT)
+            code, out = proc.returncode, stdout + stderr
+        except subprocess.TimeoutExpired:
+            # Give agy-rotate's SIGTERM handler time to execute credential rollback
+            # before escalating to SIGKILL.
+            try:
+                os.killpg(proc.pid, signal.SIGTERM)
+            except OSError:
+                proc.terminate()
+            try:
+                proc.communicate(timeout=ROTATE_TERM_GRACE)
+            except subprocess.TimeoutExpired:
+                try:
+                    os.killpg(proc.pid, signal.SIGKILL)
+                except OSError:
+                    proc.kill()
+                try:
+                    proc.communicate(timeout=5)
+                except subprocess.TimeoutExpired:
+                    pass
+            code, out = None, "rotator did not finish: TimeoutExpired"
+    except OSError as e:
         code, out = None, f"rotator did not finish: {type(e).__name__}"
     return {"trigger": low, "need": need, "above": above, "exit": code,
             "output": [line for line in out.strip().splitlines() if line.strip()][-5:]}
@@ -485,8 +521,10 @@ def _read(url: str, headers: dict, rejected: str, *, body: bytes | None = None,
           timeout: float = TIMEOUT) -> bytes:
     req = urllib.request.Request(url, data=body, headers={**headers, "User-Agent": "xcheck-capacity/2"},
                                  method="POST" if body is not None else "GET")
+    # Never route Claude/Grok capacity meters through an inherited orchestrator proxy.
+    opener = urllib.request.build_opener(urllib.request.ProxyHandler({}))
     try:
-        with urllib.request.urlopen(req, timeout=timeout) as r:
+        with opener.open(req, timeout=timeout) as r:
             return r.read()
     except urllib.error.HTTPError as e:
         if e.code in (401, 403):

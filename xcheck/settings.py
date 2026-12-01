@@ -21,7 +21,8 @@ def load() -> dict:
     except (OSError, ValueError) as error:
         # Config contents and OS error strings can contain private data.
         raise ValueError("cannot read xcheck local configuration as JSON") from error
-    paths = {"caller_context_helper", "free_roster", "agy_rotate_command", "claude_login_command", "vibe_account_command"}
+    paths = {"caller_context_helper", "free_roster", "agy_rotate_command", "agy_egress_command",
+             "claude_login_command", "vibe_account_command"}
     keys = paths | {"default_lanes", "free_lanes_per_provider", "opencode_accounts", "opencode_lanes_per_account",
                     "pool_concurrency"}
     if not isinstance(data, dict) or data.keys() - keys:
@@ -103,6 +104,9 @@ def apply() -> None:
         adapters.OPENCODE_LANES_PER_ACCOUNT = data["opencode_lanes_per_account"]
     if "agy_rotate_command" in data:
         capacity.AGY_ROTATE = data["agy_rotate_command"]
+    if "agy_egress_command" in data:
+        adapters.AGY_EGRESS = data["agy_egress_command"]
+        capacity.AGY_EGRESS = data["agy_egress_command"]
     if "vibe_account_command" in data:
         from . import vibe
         vibe.ACCOUNT_COMMAND = data["vibe_account_command"]

@@ -831,17 +831,71 @@ ACPX_FORBIDDEN = ("timeout", "auth", "authPolicy", "mcpServers", "agents", "defa
 # Keenable's startup 429 also aborts the whole turn; keep You Free for retrieval.
 AGY_MCP_EXCLUDED = {"fff", "qmd", "keenable-free"}
 AGY_LANE_ENV = {"TMPDIR", "UV_CACHE_DIR", "UV_TOOL_DIR"}  # set by the lane; never a server's own
+# Optional machine-local per-account egress helper (settings key agy_egress_command).
+# When configured, Agy lanes and inventory resolve an immutable loopback proxy URL
+# from the staged ACP refresh token and confine outbound TCP to localhost via Seatbelt.
+AGY_EGRESS: Path | None = None
 BIN = Path(__file__).resolve().parent.parent / "bin" / "xcheck"
+
+
+def agy_egress_config(blob: dict) -> tuple[dict[str, str], dict[str, str]]:
+    """Resolve concrete loopback proxy env and per-profile installation IDs for
+    the staged ACP credential when AGY_EGRESS is configured. Fails closed."""
+    if AGY_EGRESS is None:
+        return {}, {}
+    rt = blob.get("refresh_token") if isinstance(blob, dict) else None
+    if not isinstance(rt, str) or not rt.strip():
+        raise Unavailable("auth-required: ACP credential has no refresh_token for egress resolution")
+    try:
+        p = subprocess.run([str(AGY_EGRESS), "resolve", "--mode", "strict", "--token-stdin", "--json"],
+                           input=rt, capture_output=True, text=True, timeout=30)
+    except (OSError, subprocess.SubprocessError) as e:
+        raise Unavailable(f"startup-unavailable: agy egress helper failed ({type(e).__name__})") from None
+    if p.returncode != 0:
+        raise Unavailable(f"startup-unavailable: agy egress helper refused current ACP login (exit {p.returncode})")
+    try:
+        data = json.loads(p.stdout)
+    except ValueError:
+        raise Unavailable("startup-unavailable: agy egress helper returned invalid JSON") from None
+    proxy_url = data.get("proxy_url") if isinstance(data, dict) else None
+    if not isinstance(proxy_url, str) or not re.fullmatch(r"http://127\.0\.0\.1:\d+", proxy_url):
+        raise Unavailable("startup-unavailable: agy egress helper returned an invalid loopback proxy URL")
+    env = {
+        "HTTP_PROXY": proxy_url,
+        "HTTPS_PROXY": proxy_url,
+        "http_proxy": proxy_url,
+        "https_proxy": proxy_url,
+        "NO_PROXY": "127.0.0.1,localhost,::1",
+        "no_proxy": "127.0.0.1,localhost,::1",
+        "AGY_EGRESS_EXPLICIT": "1",
+        "AGYS_NO_KEEPALIVE": "1",
+    }
+    raw_ids = data.get("installation_ids") if isinstance(data, dict) else None
+    ids = {k: v for k, v in raw_ids.items() if isinstance(k, str) and isinstance(v, str) and v.strip()} \
+        if isinstance(raw_ids, dict) else {}
+    return env, ids
+
+
+def seed_agy_installation_ids(home: Path, ids: dict[str, str]) -> None:
+    """Write per-profile installation IDs into the lane's isolated GEMINI_HOME."""
+    for rel, value in ids.items():
+        if Path(rel).is_absolute() or ".." in Path(rel).parts:
+            continue
+        target = home / rel
+        target.parent.mkdir(parents=True, exist_ok=True)
+        target.write_text(value.strip() + "\n", encoding="utf-8")
 
 
 def _agy_launch(lane: Lane, work: Path, message: Path, log: Path, web: bool) -> Launch:
     from .files import ROOT  # files imports this module
     d = log.parent
     home = _agy_home(d / "gemini-home", web)
-    agy_login(home)
+    blob = agy_login(home)
+    egress_env, install_ids = agy_egress_config(blob)
+    seed_agy_installation_ids(home, install_ids)
     uv = ROOT / ".cache" / "agy-uv"
     uv.mkdir(parents=True, exist_ok=True)
-    profile = _agy_profile(d / "agy.sb", work, home, uv)
+    profile = _agy_profile(d / "agy.sb", work, home, uv, loopback_network_only=AGY_EGRESS is not None)
     agent = [sys.executable, "-I", str(BIN), "hold", "--pool", lane.pool, "--lease", str(d),
              "--log", str(log), "--", "/usr/bin/sandbox-exec", "-f", str(profile), str(AGY_ACP_SERVER)]
     argv = [
@@ -858,7 +912,7 @@ def _agy_launch(lane: Lane, work: Path, message: Path, log: Path, web: bool) -> 
     ]
     return Launch(argv, None, env_set={"GEMINI_HOME": str(home), "XCHECK_ROOT": str(ROOT),
                                        "TMPDIR": str(home / "tmp"), "UV_CACHE_DIR": str(uv),
-                                       "UV_TOOL_DIR": str(uv / "tools"), **AGY_ENV})
+                                       "UV_TOOL_DIR": str(uv / "tools"), **AGY_ENV, **egress_env})
 
 
 def agy_login_blob() -> dict:
@@ -884,7 +938,7 @@ def agy_login_blob() -> dict:
     return blob
 
 
-def agy_login(home: Path) -> None:
+def agy_login(home: Path) -> dict:
     """Copy the canonical ACP login into the lane's GEMINI_HOME as the server's
     0600 token file, so the server never opens the Keychain or a browser sign-in."""
     blob = agy_login_blob()
@@ -894,6 +948,7 @@ def agy_login(home: Path) -> None:
     fd = os.open(path, os.O_WRONLY | os.O_CREAT | os.O_TRUNC, 0o600)
     with os.fdopen(fd, "w") as f:
         json.dump(blob, f)
+    return blob
 
 
 def discard_agy_login(lane_dir: Path) -> None:
@@ -930,14 +985,18 @@ def _agy_home(home: Path, web: bool) -> Path:
     return home
 
 
-def _agy_profile(path: Path, work: Path, home: Path, uv: Path) -> Path:
+def _agy_profile(path: Path, work: Path, home: Path, uv: Path, *, loopback_network_only: bool = False) -> Path:
     """Seatbelt: everything allowed except writes outside the workspace, the
     lane home (which holds the login copy the server refreshes), the Agy uv
-    cache and devices."""
+    cache and devices. When loopback_network_only is set, outbound IP sockets
+    are restricted to localhost TCP so traffic cannot bypass the pinned proxy."""
     allowed = [os.path.realpath(p) for p in (work, home, uv)] + ["/dev"]
+    net_rules = ('(deny network-outbound (remote ip))\n'
+                 '(allow network-outbound (remote tcp "localhost:*"))\n') if loopback_network_only else ""
     path.write_text("(version 1)\n(allow default)\n(deny file-write*)\n(allow file-write*\n"
                     # Seatbelt accepts UTF-8 paths, not JSON's \uXXXX escapes.
-                    + "".join(f"  (subpath {json.dumps(p, ensure_ascii=False)})\n" for p in allowed) + ")\n")
+                    + "".join(f"  (subpath {json.dumps(p, ensure_ascii=False)})\n" for p in allowed) + ")\n"
+                    + net_rules)
     return path
 
 

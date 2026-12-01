@@ -22,6 +22,13 @@ SCRUB_NAMES = {
     "CLOUD_ML_REGION", "GOOGLE_CLOUD_PROJECT", "GROK_SANDBOX", "GROK_HOME",
     "GROK_AUTH_PATH", "GROK_CONFIG", "GROK_CONFIG_DIR", "GROK_MANAGED_CONFIG_DIR",
     "GROK_AGENT_PROFILE", "GROK_MODEL", "GROK_REASONING_EFFORT", "GROK_TOOLS",
+    "HTTP_PROXY", "HTTPS_PROXY", "ALL_PROXY", "NO_PROXY", "FTP_PROXY",
+    "http_proxy", "https_proxy", "all_proxy", "no_proxy", "ftp_proxy",
+    "GLOBAL_AGENT_HTTP_PROXY", "GLOBAL_AGENT_HTTPS_PROXY",
+    "npm_config_proxy", "npm_config_https_proxy", "grpc_proxy",
+    "REQUEST_METHOD", "AGY_EGRESS_EXPLICIT", "AGY_EGRESS_SANDBOXED",
+    "AGYS_REAL_HOME", "AGYS_PROFILE", "AGYS_NO_KEEPALIVE",
+    "AGY_EGRESS_CONFIG_DIR", "GEMINI_HOME",
 }
 # Grok rebuilds its full environment; other peers retain harmless GROK_* prefs
 # but not redirecting knobs that their nested shell commands could inherit.
