@@ -179,6 +179,18 @@ def _run_lane(run: Run, name: str, outcome: settlement.Outcome) -> int:
             atomic_write(d / "phase.json", json.dumps(dict(phase="checking_models")))
             if problem := vibe.admission(lane):
                 return finish("skipped", problem)
+        if lane.kind == "viktor":
+            # Zero-credit OAuth MCP health check (`list_threads(limit=1)`) under pool custody.
+            from . import viktor
+            atomic_write(d / "phase.json", json.dumps(dict(phase="checking_models")))
+            probe_timeout = viktor.ADMISSION_TIMEOUT
+            if admission_deadline is not None:
+                left = admission_deadline - time.monotonic()
+                if left <= 0:
+                    return finish("timeout", f"Viktor admission exceeded the {run.cap}s cap")
+                probe_timeout = min(probe_timeout, max(1.0, left))
+            if problem := viktor.admission(lane, timeout=probe_timeout):
+                return finish("skipped", problem)
         started = time.time()  # when spending can start; exit.json records wall time
         outcome.started = started
         _stage(run, work)  # this run/lane alone owns the workspace

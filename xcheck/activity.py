@@ -28,6 +28,10 @@ class Activity:
             session = (obj.get('params') or {}).get('sessionId') or (obj.get('result') or {}).get('sessionId')
             if isinstance(session, str):
                 self.data['session_id'] = session
+        elif self.kind == 'viktor' and event == 'viktor.run_started':
+            run_id = obj.get('run_id')
+            if isinstance(run_id, str) and run_id:
+                self.data['run_id'] = run_id
         tool = None
         item = obj.get('item') or {}
         if event == 'tool_call_update' and update.get('status') == 'completed':

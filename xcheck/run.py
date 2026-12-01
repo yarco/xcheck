@@ -203,7 +203,40 @@ def settle_placement_failure(run, exc: herdr.HerdrError) -> None:
                         f"Herdr placement failed before this lane started: {exc}")
 
 
+VIKTOR_MESSAGE = (
+    "You are one reviewer in a multi-model review that the owner of these files "
+    "convened. Because you run in a remote cloud sandbox without access to the "
+    "operator's local filesystem, the review harness has embedded verbatim copies "
+    "of the owner's staged files below (PACKET.md, PROMPT.md, and every file under "
+    "evidence/) with exact relative paths preserved. Read PACKET.md for the task, "
+    "then PROMPT.md for the answer schema; where they disagree about output format, "
+    "PROMPT.md decides. Work strictly from the embedded files below; you may use "
+    "your local sandbox (e.g., Python/shell) for disposable analysis of these files, "
+    "but do NOT perform any external actions, send messages/emails, post to Slack/"
+    "Teams/Discord, update external records, or call workspace integrations. "
+    "Put your complete review directly in your final markdown response — do not "
+    "deliver it only inside a downloadable artifact file. {deliver}{web} "
+    "For a code review, use the supplied host validation evidence. Do not repeatedly "
+    "rerun the full test suite or repair an execution environment. Run a targeted "
+    "check only when needed to decide a concrete finding; if your sandbox or missing "
+    "dependencies block it, report that limitation and continue the review. Finish "
+    "after the requested findings are supported. Nobody will answer questions "
+    "mid-review. If you read them and still think something is wrong, say so plainly "
+    "and stop.\n"
+)
+
+
 def _message(web: bool, kind: str, *, blind: bool = False) -> str:
+    if kind == "viktor":
+        deliver = DELIVER
+        if blind:
+            deliver = (
+                "Do not identify which lane you are; do not sign or attribute your answer to "
+                "a model, harness, or provider. " + deliver
+            )
+        return VIKTOR_MESSAGE.format(deliver=deliver, web=(
+            " Search the web when it can settle a fact your answer depends on, and cite"
+            " the URLs you relied on." if web else " Do not use web search, cloud browser, or web fetch tools."))
     shell = kind in ("grok", "opencode", "devin", "cline", "vibe")
     scope = SHELL_SCOPE if shell else (
         "use only tools that read (files, commands that change nothing"

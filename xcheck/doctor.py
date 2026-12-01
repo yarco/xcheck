@@ -105,6 +105,12 @@ def check() -> int:
                   f"ok   vibe model {peer.model} offered to the active Mistral account" +
                   (f" with thinking level {peer.effort}" if peer.effort else ""))
             bad += bool(problem)
+        elif peer.kind == "viktor":
+            from . import viktor
+            problem = adapters.unavailable(peer) or viktor.admission(peer)
+            print(f"FAIL viktor {peer.model}: {problem}" if problem else
+                  f"ok   viktor {peer.model} OAuth MCP health check passed (zero credits)")
+            bad += bool(problem)
         elif peer.kind == "cline":
             problem = adapters.unavailable(peer)
             verdict = verdicts.get(f"cline:{peer.model}", "unknown")

@@ -10,6 +10,7 @@ Each pool has one free meter that runs no inference:
   devin   no protocol meter
   cline   opt-in (no protocol meter)
   vibe    opt-in (no protocol meter)
+  viktor  opt-in (no protocol meter)
 
 A lane spends only when every window it draws on has more than the reserve
 left: 10 %, or 5 + 5n % for the n occupied Agy permits observed at admission across runs
@@ -78,7 +79,7 @@ def reserve_for(lane: Lane, same_pool: int) -> float:
 
 def read(lane: Lane, same_pool: int = 1) -> Reading:
     """The lane's pool reading against its reserve. Never raises."""
-    if lane.kind in ("opencode", "devin", "cline", "vibe"):
+    if lane.kind in ("opencode", "devin", "cline", "vibe", "viktor"):
         return Reading("eligible", f"{lane.kind}: no protocol meter; a quota error is the lane's error")
     reserve = reserve_for(lane, same_pool)
     try:

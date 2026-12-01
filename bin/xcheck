@@ -102,6 +102,11 @@ def main() -> int:
     ln = sub.add_parser("lane")
     ln.add_argument("--base", required=True, type=Path)
     ln.add_argument("--lane", required=True)
+    vk = sub.add_parser("viktor-exec")  # internal: Viktor cloud MCP lane runner
+    vk.add_argument("--speed", required=True, choices=["smarter", "faster"])
+    vk.add_argument("--payload", required=True, type=Path)
+    vk.add_argument("--idempotency-key", required=True)
+    vk.add_argument("--log", required=True, type=Path)
 
     a = p.parse_args()
     try:
@@ -208,6 +213,9 @@ def main() -> int:
             return lane.hold(a.pool, a.lease, a.log, argv)
         if a.cmd == "lane":
             return lane.run_lane(a.base.resolve(), a.lane)
+        if a.cmd == "viktor-exec":
+            from xcheck import viktor
+            return viktor.exec_lane(a.speed, a.payload, a.idempotency_key, a.log)
     except (run.RunError, validate.PacketError, ValueError) as e:
         print(f"xcheck: {e}", file=sys.stderr)
         return 2

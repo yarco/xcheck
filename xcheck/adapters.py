@@ -1,12 +1,12 @@
 """Per-harness knowledge: how to start a lane, and how to read what it streams.
 
-Codex, Claude and Cline run their first-party headless JSON streams; every
+Codex, Claude, Cline and Viktor run their own headless JSON streams; every
 other lane is an acpx (ACP client) exec against the harness's ACP server. The
 vendor-specific part is the command, its environment and its native policy. Every flag here was checked against CLI help and smoke runs, and
 `xcheck doctor` re-checks flags against installed help.
 
 Lanes print their answer as their final message; the one Reader below
-extracts it from the lane's stream (native for Codex, Claude and Cline, ACP for the
+extracts it from the lane's stream (native for Codex, Claude, Cline and Viktor, ACP for the
 rest) and decides native completion. Grok,
 OpenCode, Cline, Devin and Vibe may write scratch files in their workspace while reviewing.
 """
@@ -26,7 +26,7 @@ from pathlib import Path
 from .environment import lane_env
 from .types import Lane, Launch
 
-KINDS = ("codex", "claude", "grok", "agy", "opencode", "devin", "cline", "vibe")
+KINDS = ("codex", "claude", "grok", "agy", "opencode", "devin", "cline", "vibe", "viktor")
 NATIVE_FREE_PROVIDERS = ("kilo",)
 
 DEVIN_FREE_DEFAULT = Lane("devin", "swe-2-flash-medium")
@@ -72,9 +72,14 @@ def parse_lane(spec: str) -> Lane:
         raise ValueError("model must not contain empty or traversal path segments")
     if kind == "devin" and effort:
         raise ValueError(f"devin selectors carry their own effort; drop ':{effort}'")
+    if kind == "viktor":
+        if effort:
+            raise ValueError(f"viktor selectors take no effort; use viktor:smarter or viktor:faster (drop ':{effort}')")
+        if model not in ("smarter", "faster"):
+            raise ValueError(f"viktor selector must be viktor:smarter or viktor:faster (workspace model is set at app.viktor.com): {spec!r}")
     if kind == "cline" and effort and effort not in ("none", "low", "medium", "high", "xhigh"):
         raise ValueError("Cline thinking must be none, low, medium, high or xhigh")
-    if kind not in ("agy", "opencode", "devin", "cline", "vibe") and not effort:
+    if kind not in ("agy", "opencode", "devin", "cline", "vibe", "viktor") and not effort:
         raise ValueError(f"{kind} lane needs an explicit effort: {spec!r}")
     return Lane(kind, model, effort)
 
@@ -195,6 +200,9 @@ def launch(lane: Lane, work: Path, message: Path, log: Path, web: bool,
         return cline_launch(lane, work, message, log)
     if lane.kind == "vibe":
         return _vibe_launch(lane, work, message, log, web)
+    if lane.kind == "viktor":
+        from . import viktor
+        return viktor.launch(lane, work, message, log, web)
     raise ValueError(f"unknown kind {lane.kind}")
 
 
@@ -1006,6 +1014,9 @@ def unavailable(lane: Lane) -> str | None:
         return None if shutil.which("codex") else "startup-unavailable: codex is not on PATH"
     if lane.kind == "claude":
         return claude_problem()
+    if lane.kind == "viktor":
+        from . import viktor
+        return viktor.problem(lane)
     if lane.kind == "cline":
         from . import cline
         try:
@@ -1317,6 +1328,24 @@ class Reader:
             return None
         if kind == "tool_call":
             self._buf.clear()
+        return None
+
+    def _viktor(self, o: dict) -> None:
+        t = o.get("type")
+        if t == "viktor.run_started":
+            rid = o.get("run_id")
+            if isinstance(rid, str) and rid and not any(c.isspace() for c in rid):
+                self.session_id = rid
+            return None
+        if t == "viktor.completed":
+            if not self.error:
+                self.completed = True
+                self.text = o.get("text") if isinstance(o.get("text"), str) else ""
+            return None
+        if t == "viktor.error":
+            self.error = _clip(str(o.get("message") or o.get("status") or "Viktor error"), 300)
+            self.completed, self.text = False, ""
+            return None
         return None
 
     # -- codex: `codex exec --json`. Each agent_message is a whole message, so

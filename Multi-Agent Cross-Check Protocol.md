@@ -107,7 +107,18 @@ quota meter, authenticates via the operator's stored OpenCode `caffeine`
 credential or an exported `CAFFEINE_INFERENCE_API_KEY` (forwarded only to
 `opencode:caffeine/*` lanes), and falls back to a zero-turn `opencode acp`
 inventory probe when `opencode api model.list --standalone` returns an empty
-list (OpenCode 2.4.2; see [OpenCode adapter](docs/reference.md#opencode)). Vibe
+list (OpenCode 2.4.2; see [OpenCode adapter](docs/reference.md#opencode)).
+**Optional Viktor cloud lane (OAuth MCP):** start it on demand with
+`--add viktor:smarter` (workspace default model) or `--add viktor:faster`
+(workspace `!fast` override; standalone via `--lanes viktor:smarter`). It stays
+optional (outside `default_lanes`, never failing default runs or `doctor` when
+unselected), uses pool `viktor` with no xcheck quota meter, authenticates
+read-only via Claude Code's existing Viktor OAuth Keychain entry (delegating
+expired-token refresh to `claude mcp get viktor`), validates reachability with
+a zero-credit `list_threads(limit=1)` admission check, packages the immutable
+`.packet` files verbatim into one message (failing closed above Viktor's
+100,000-char limit or on non-UTF-8 files), and calls `cancel_run` on
+cancellation (see [Viktor adapter](docs/reference.md#viktor)). Vibe
 lanes run in Vibe's YOLO (`auto-approve`) mode with web search on
 the active Vibe account and draw on that account's plan usage; see the
 [Vibe contract](docs/reference.md#vibe). Gemini Neon, Carbon and Hydrogen
@@ -233,7 +244,7 @@ under pool custody immediately before spend. Admission requires more than 10%
 remaining, or `min(90, 5 + 5n)%` for `n` occupied Agy permits observed at
 admission across all runs. A failed read is `capacity-unknown`; rejected login
 is `auth-required`; insufficient reserve is `reserve-low`. All skip before
-review inference, with no fallback meter. Devin, OpenCode, Cline and Vibe have no
+review inference, with no fallback meter. Devin, OpenCode, Cline, Vibe and Viktor have no
 protocol quota meter; a concurrency limit does not establish available allowance.
 A reading cannot guarantee later provider access.
 
@@ -304,7 +315,7 @@ offline demo.
 | I7 | Only a natively completed final message is an answer; a prior termination decision cannot be erased by recovery | `adapters.Reader`, `settlement.py`, `validate.py` |
 | I8 | One launch per BASE; reattachment never relaunches | `.launched`, `wait` |
 | I9 | Kernel locks, never PIDs or the process table, prove a live holder | `alive` and pool `flock`s |
-| I10 | One runner, one `Reader` (native for Codex, Claude and Cline; ACP for the rest) and one settlement/validation path serve every lane in both placements | `xcheck lane`, `settlement.py` |
+| I10 | One runner, one `Reader` (native for Codex, Claude, Cline and Viktor; ACP for the rest) and one settlement/validation path serve every lane in both placements | `xcheck lane`, `settlement.py` |
 | I11 | Exact harness, selector and requested effort are preserved; normalized labels cannot collide within a roster | `run.json`, argv, `adapters.Lane.name`, duplicate-name preflight |
 | I12 | Local supervision invokes no model; the master resumes for terminal events or an explicit request | one retained host operation/verified completion callback; disclose unsupported hosts |
 | I13 | Orchestrator control variables are scrubbed; provider keys are retained only for the explicitly selected OpenCode provider; the runner sets `OPENCODE_DB` for an assigned Zen store | lane environment scrub, provider allowlist and account assignment |

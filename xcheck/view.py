@@ -111,6 +111,9 @@ class Pane:
             self._acp(event)
             return
         kind = event.get("type")
+        if isinstance(kind, str) and kind.startswith("viktor."):
+            self._viktor(event)
+            return
         if kind in ("agent_event", "run_result", "run_aborted"):
             self._cline(event)
             return
@@ -119,6 +122,44 @@ class Pane:
             return
         if isinstance(kind, str):
             self._codex(event)
+
+    def _viktor(self, event: dict) -> None:
+        kind = event.get("type")
+        if kind == "viktor.heartbeat":
+            return
+        if kind == "viktor.run_started":
+            run_id = event.get("run_id") or "?"
+            speed = event.get("speed") or ""
+            self._say(f"· viktor run {run_id}" + (f" ({speed})" if speed else ""))
+            return
+        if kind == "viktor.status":
+            status = event.get("status") or "unknown"
+            suffix = " (waiting)" if event.get("wait_timed_out") else ""
+            self._say(f"· status {status}{suffix}")
+            return
+        if kind == "viktor.progress":
+            msg = event.get("message")
+            prog, total = event.get("progress"), event.get("total")
+            detail = _one_line(msg, 120) if isinstance(msg, str) and msg.strip() else ""
+            if isinstance(prog, (int, float)) and isinstance(total, (int, float)) and total > 0:
+                pct = f"{prog:g}/{total:g}"
+                detail = f"{pct} {detail}".strip() if detail else pct
+            if detail:
+                self._say(f"· progress {detail}")
+            return
+        if kind == "viktor.completed":
+            text = event.get("text") if isinstance(event.get("text"), str) else ""
+            if text:
+                self._push("message", text)
+            self._flush_text()
+            self._say("· end completed")
+            return
+        if kind == "viktor.cancelled":
+            self._flush_text()
+            self._say("· cancelled")
+            return
+        if kind == "viktor.error":
+            self._say("! " + _one_line(event.get("message") or event.get("status") or "viktor error", 300))
 
     def _cline(self, event: dict) -> None:
         if event.get("type") == "run_result":

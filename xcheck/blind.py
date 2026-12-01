@@ -58,6 +58,8 @@ def is_blind_answer(record: dict) -> bool:
 
 def model_family(lane: Lane) -> str:
     """Model lineage key used for same-family correlation across harnesses."""
+    if lane.kind == "viktor":
+        return f"viktor-{lane.model}"
     base = freeroster.family(lane)
     for canonical, pattern in _FAMILY_PREFIXES:
         if pattern.match(base):
