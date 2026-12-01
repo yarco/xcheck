@@ -80,6 +80,8 @@ def start(base: Path, lanes: list[adapters.Lane], mode: str, orch: str, web: boo
     unknown = force_lanes - {lane.name for lane in lanes}
     if unknown:
         raise RunError(f"--force-lane names unselected lanes: {', '.join(sorted(unknown))}")
+    if (base / ".launched").exists():
+        raise RunError(f"{base} was already launched; use `xcheck wait` or a fresh BASE")
     validate.preflight(base)
     names = [l.name for l in lanes]
     if len(set(names)) != len(names):
@@ -116,7 +118,7 @@ def start(base: Path, lanes: list[adapters.Lane], mode: str, orch: str, web: boo
         if (base / "evidence").exists():
             shutil.copytree(base / "evidence", snapshot / "evidence", symlinks=True)
         # Validate the captured bytes that every lane will actually receive.
-        contract = validate.preflight(snapshot)
+        contract = validate.preflight(snapshot, allow_runtime=False)
     except BaseException:
         shutil.rmtree(base / ".packet", ignore_errors=True)
         (base / ".launched").rmdir()

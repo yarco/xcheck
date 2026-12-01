@@ -161,10 +161,19 @@ BASE/
   evidence/    staged copies with repo-relative paths preserved
 ```
 
-`run` refuses with exit 2, nothing spent and BASE still usable, when either file is missing, a staged file is a symlink, `PACKET.md` declares `RESULT_REQUIRE`, the declarations are not exactly one each, or the proof target is absolute, outside the staged inputs (`PACKET.md`, `PROMPT.md`, `evidence/`), empty, or not UTF-8. Prefer `evidence/manifest-tail.txt`. At launch, `run` captures PACKET.md, PROMPT.md and evidence/ into BASE/.packet and validates that snapshot before launching a runner. Every lane, queued or immediate, copies only that snapshot. Do not edit BASE/.packet. Changes to the original inputs after launch cannot change what a later lane receives.
+`run` snapshots only `PACKET.md`, `PROMPT.md`, and `evidence/` into `BASE/.packet` and copies that snapshot to each lane workspace; stage all code, diffs, logs, and notes under `evidence/` (never sibling folders such as `sources/`, `files/`, or `diffs/`). Before any lane admission or spend, `run` refuses with exit 2 and leaves `BASE` usable when:
+
+- `PACKET.md` or `PROMPT.md` is missing or not UTF-8, `evidence` exists as a non-directory, or any staged file is a symlink;
+- `BASE` contains unexpected sibling files or directories outside `PACKET.md`, `PROMPT.md`, `evidence/`, and xcheck's pre-launch `supervisor.log`;
+- `PACKET.md` declares `RESULT_REQUIRE`, or `Proof target:` / `RESULT_REQUIRE:` is not exactly one line each;
+- the proof target is absolute, contains `..`, ends with `/`, resolves outside the snapshotted inputs (`PACKET.md`, `PROMPT.md`, `evidence/`), does not exist as a regular file, is empty, or is not UTF-8 (prefer `evidence/manifest-tail.txt`);
+- `PACKET.md` contains relative references (outside fenced code blocks, code expressions, and URLs) pointing outside the snapshotted packet (such as `./sources/...`, `../...`, or local Markdown links outside `evidence/`) or to missing paths under `evidence/`.
+
+At launch, `run` captures `PACKET.md`, `PROMPT.md`, and `evidence/` into `BASE/.packet` and re-validates that snapshot with no runtime entries allowed before launching a runner. Every lane, queued or immediate, copies only that snapshot. Do not edit `BASE/.packet`. Changes to the original inputs after launch cannot change what a later lane receives.
 
 Staging rules:
 
+- **Stage everything under `evidence/`.** Only `PACKET.md`, `PROMPT.md`, and `evidence/` reach peer workspaces; sibling files or folders in `BASE` are refused before launch. Reference staged files under `evidence/<repo-path>` (and when naming dropped files from earlier rounds, use their repo path rather than a missing `evidence/...` path).
 - **Whole files.** A peer cannot tell "absent" from "not shown" and reports absence as a confident defect. If a range is unavoidable, say which file, which lines, and what lies outside.
 - **Keep paths.** Stage `cloudflared/config.yml` as `evidence/cloudflared/config.yml`; flattened paths produce wrong-path findings.
 - **Derive claims properly.** Build API or call-set claims from the file, an import, or an AST walk, never a substring grep. Prefer staging the caller over describing it; mark unavoidable claims as claims.
@@ -287,7 +296,7 @@ offline demo.
 | # | Invariant | Enforced by |
 |---|---|---|
 | I1 | Peers are harnesses other than the orchestrator's; all receive the same immutable packet | `--orch` exclusion, per-lane copies, launch-once |
-| I2 | Evidence is whole files with preserved paths and a proof token staged last | orchestrator staging duty; preflight validates paths/contract, not completeness; PROOF validates token access |
+| I2 | Evidence is staged under `evidence/` as whole files with preserved paths and a proof token staged last | orchestrator staging duty; preflight enforces the `evidence/` layout, proof target, and `PACKET.md` staged-path references, not completeness; PROOF validates token access |
 | I3 | No manual approval, trust click or typed prompt is part of a review turn | readiness preflight, permission flags, verified placement, prompt supplied through stdin or file |
 | I4 | A settled lane has one `exit.json`; silence never settles a lane; explicit limits remain cancellation policy | lane runner |
 | I5 | No silent shrinkage: every selected lane has a status row, and every non-`done` row is told to the operator | `STATUS.md` + orchestrator duty |

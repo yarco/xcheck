@@ -56,7 +56,7 @@ BASE/
 
 `PACKET.md` starts with provenance: the operator convened the review and supplied the files. Then state scope, requirements, known limitations and exactly one `Proof target: evidence/manifest-tail.txt`. Stage complete files with their repository-relative paths preserved. Remove author/model labels from staged logs and prior rulings. Audit the evidence for secrets and unrelated private material before launch.
 
-Use [examples/PROMPT.md](../examples/PROMPT.md) as the answer schema. It has exactly one `RESULT_REQUIRE: VERDICT` declaration. After all other staging, write an unpredictable last line in the proof target: `MANIFEST_TAIL_TOKEN: <random hex>`. Symlinks and invalid declarations are refused before spend. The launch captures `.packet`; later input edits cannot change queued reviewers' evidence.
+Use [examples/PROMPT.md](../examples/PROMPT.md) as the answer schema. It has exactly one `RESULT_REQUIRE: VERDICT` declaration. After all other staging, write an unpredictable last line in the proof target: `MANIFEST_TAIL_TOKEN: <random hex>`. Place all staged files under `evidence/`; unexpected sibling files or directories in `BASE`, symlinks, invalid declarations, and broken relative references in `PACKET.md` are refused before spend. The launch captures `.packet`; later input edits cannot change queued reviewers' evidence.
 
 For design comparisons, freeze your plan under a neutral filename. Tell each reviewer to record its own design before opening the candidate. For a follow-up, stage the focused delta and decision lineage; place prior rulings in a separate file to be opened after the reviewer's independent view. This sequencing is an instruction, not access isolation.
 
