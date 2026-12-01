@@ -1567,7 +1567,7 @@ class EndToEnd(unittest.TestCase):
     def run_lanes(self, mode="ok", extra=()):
         lanes = "codex:gpt-6.2-sol:high,claude:claude-opus-5-5:high,grok:grok-4.7:xhigh,opencode:muse-spark-1.3-contributor-free"  # stream view
         p = self.xcheck("run", "--base", str(self.base), "--orch", "other", "--lanes", lanes,
-                        "--mode", "headless", "--skip-capacity", *extra, mode=mode)
+                        "--mode", "headless", "--skip-capacity", "--no-blind", *extra, mode=mode)
         self.assertEqual(p.returncode, 0, p.stderr + p.stdout)
         return {r["lane"]: r for r in json.loads((self.base / "STATUS.json").read_text())["lanes"]}
 
@@ -1724,7 +1724,7 @@ class EndToEnd(unittest.TestCase):
         for reading, expected in (("reserve-low", "skipped"), ("eligible", "done")):
             base = self.second_base()
             p = self.xcheck("run", "--base", str(base), "--orch", "other", "--lanes", lanes,
-                            "--mode", "headless", capacity=reading)
+                            "--mode", "headless", "--no-blind", capacity=reading)
             self.assertEqual(p.returncode, 0, p.stderr)
             rows = json.loads((base / "STATUS.json").read_text())["lanes"]
             self.assertEqual({r["status"] for r in rows}, {expected}, rows)
@@ -1758,7 +1758,7 @@ class EndToEnd(unittest.TestCase):
 
     def test_detach_then_bounded_wait(self):
         common = ("--base", str(self.base), "--orch", "other", "--mode", "headless", "--skip-capacity",
-                  "--lanes", "codex:gpt-6.2-sol:high,grok:grok-4.7:xhigh")
+                  "--no-blind", "--lanes", "codex:gpt-6.2-sol:high,grok:grok-4.7:xhigh")
         p = self.xcheck("run", *common, "--detach", mode="slow")
         self.assertEqual(p.returncode, 0, p.stderr)
         self.assertIn("xcheck wait", p.stdout)
@@ -1975,7 +1975,7 @@ class EndToEnd(unittest.TestCase):
 
     def test_every_lane_answers_in_its_final_message(self):
         p = self.xcheck("run", "--base", str(self.base), "--orch", "other", "--mode", "headless",
-                        "--skip-capacity", "--lanes", "agy:gemini-3.8-flash:high,grok:grok-4.7:xhigh,"
+                        "--skip-capacity", "--no-blind", "--lanes", "agy:gemini-3.8-flash:high,grok:grok-4.7:xhigh,"
                         "claude:claude-opus-5-5:high")
         self.assertEqual(p.returncode, 0, p.stderr)
         rows = {r["lane"]: r for r in json.loads((self.base / "STATUS.json").read_text())["lanes"]}

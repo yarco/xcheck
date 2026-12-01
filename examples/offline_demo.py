@@ -44,17 +44,32 @@ def main() -> None:
         stage(base)
         run(entry, "run", "--base", str(base), "--orch", "other",
             "--mode", "headless", "--web", "packet", "--skip-capacity")
-        rows = json.loads((base / "STATUS.json").read_text())["lanes"]
-        if len(rows) != 2 or any(row["status"] != "done" for row in rows):
-            raise RuntimeError(f"unexpected collection result: {rows}")
-        for row in rows:
-            answer = (base / f"RESULT-{row['lane']}.md").read_text()
+        status = json.loads((base / "STATUS.json").read_text())
+        rows = status["lanes"]
+        reviews = status["blind"]["reviews"]
+        if len(rows) != 2 or any(row["status"] != "answered" for row in rows):
+            raise RuntimeError(f"unexpected blind status result: {rows}")
+        if len(reviews) != 2 or any(row["status"] != "done" for row in reviews):
+            raise RuntimeError(f"unexpected blind reviews: {reviews}")
+        for row in reviews:
+            answer = (base / row["file"]).read_text()
             if not answer.rstrip().endswith("RESULT_COMPLETE"):
                 raise RuntimeError("missing answer commitment")
+        adjudication = base / "ADJUDICATION.blind.md"
+        adjudication.write_text(
+            "# Blind adjudication\n" + "\n".join(f"- {r['blind_id']}: confirmed" for r in reviews) + "\n",
+            encoding="utf-8",
+        )
+        revealed = json.loads(
+            run(entry, "status", "--base", str(base), "--reveal",
+                "--adjudication", str(adjudication), "--json").stdout
+        )
+        if len(revealed["lanes"]) != 2 or any(row["status"] != "done" for row in revealed["lanes"]):
+            raise RuntimeError(f"unexpected revealed result: {revealed}")
         snapshot = home / ".local/share/xcheck/current"
         if list(snapshot.rglob("config.json")) or (snapshot / "local").exists():
             raise RuntimeError("local configuration entered the runtime snapshot")
-        print("PASS: isolated installation, local roster, two fake lanes, native completion, proof validation.")
+        print("PASS: isolated installation, local roster, two blind fake lanes, native completion, proof validation, reveal.")
         print("No real model, login, network retrieval, or review judgment was exercised.")
 
 

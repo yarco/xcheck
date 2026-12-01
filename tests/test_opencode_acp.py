@@ -347,7 +347,7 @@ class Lanes(unittest.TestCase):
         result = self.xcheck(
             "run", "--base", str(self.base), "--orch", "codex", "--lanes",
             f"{zen_a.kind}:{zen_a.model},{zen_b.kind}:{zen_b.model},{router.kind}:{router.model}:{router.effort}",
-            "--mode", "headless", "--skip-capacity", mode="custody",
+            "--mode", "headless", "--skip-capacity", "--no-blind", mode="custody",
             env_extra={"XCHECK_CONFIG": str(cfg), "OPENCODE_DB": str(self.root / "orchestrator.db"),
                        "OPENCODE_CONFIG_CONTENT": '{"permission":"deny"}'})
         self.assertEqual(result.returncode, 0, result.stdout + result.stderr)

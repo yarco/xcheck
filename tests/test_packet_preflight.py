@@ -254,8 +254,9 @@ class PacketPreflightEndToEnd(unittest.TestCase):
         )
         ok = self._run_two_lanes()
         self.assertEqual(ok.returncode, 0, ok.stdout + ok.stderr)
-        rows = json.loads((self.base / "STATUS.json").read_text())["lanes"]
-        self.assertEqual({r["status"] for r in rows}, {"done"}, rows)
+        status = json.loads((self.base / "STATUS.json").read_text())
+        self.assertEqual({r["status"] for r in status["lanes"]}, {"answered"}, status)
+        self.assertEqual({r["status"] for r in status["blind"]["reviews"]}, {"done"}, status)
         work = support.workpath(self.root, self.base, adapters.parse_lane("codex:gpt-6.2-sol:high"))
         self.assertEqual((work / "evidence" / "app.py").read_text(encoding="utf-8"), "def ok(): return True\n")
 
@@ -320,8 +321,9 @@ class PacketPreflightEndToEnd(unittest.TestCase):
         )
         ok = self._run_two_lanes()
         self.assertEqual(ok.returncode, 0, ok.stdout + ok.stderr)
-        rows = json.loads((self.base / "STATUS.json").read_text())["lanes"]
-        self.assertEqual({r["status"] for r in rows}, {"done"}, rows)
+        status = json.loads((self.base / "STATUS.json").read_text())
+        self.assertEqual({r["status"] for r in status["lanes"]}, {"answered"}, status)
+        self.assertEqual({r["status"] for r in status["blind"]["reviews"]}, {"done"}, status)
 
     def test_direct_start_on_launched_base_reports_already_launched(self):
         ok = self._run_two_lanes()

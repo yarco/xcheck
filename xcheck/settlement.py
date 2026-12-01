@@ -11,7 +11,7 @@ import time
 from dataclasses import dataclass, field
 from pathlib import Path
 
-from . import activity, adapters, validate
+from . import activity, adapters, blind, validate
 from .files import atomic_write, now
 
 
@@ -103,7 +103,7 @@ def publish(run, name: str, reader, outcome: Outcome, *, context: str = "") -> d
             diagnostics.append(native)
             http = f" (HTTP {native['status']})" if "status" in native else ""
             notes.append(f"native {native['type']}{http}: {native['message']}")
-    result = run.base / f"RESULT-{name}.md"
+    result = run.result_path(name, draft=not blind.is_answering_status(status))
     if text.strip():
         atomic_write(result, text if text.endswith("\n") else text + "\n")
     elif result.exists() and not reader.completed:

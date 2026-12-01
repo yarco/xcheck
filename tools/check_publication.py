@@ -26,6 +26,7 @@ PRIVATE_PARTS = {
 PRIVATE_NAMES = {
     "auth.json", "credentials.json", "publication-policy.json", "publication-rewrite.json",
     "run.json", "status.json", "status.md", "stream.jsonl", "operator-workflow.md",
+    ".blind-key.json", "reveal.json", "adjudication.blind.md",
 }
 PRIVATE_SUFFIXES = {".bundle", ".db", ".sqlite", ".sqlite3", ".key", ".pem",
                     ".p12", ".pfx", ".log"}

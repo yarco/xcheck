@@ -21,7 +21,7 @@ from contextlib import ExitStack, contextmanager
 
 import shutil
 
-from . import activity, adapters, capacity, grok, pools, settlement
+from . import activity, adapters, blind, capacity, grok, pools, settlement
 from .view import Pane, header as pane_header
 from .environment import lane_env
 from .files import ROOT, Run, atomic_write, defer_stop, end_group, hold_life, now, signal_group
@@ -389,8 +389,12 @@ def _kill(proc: subprocess.Popen) -> None:
 
 def _finish(run: Run, name: str, reader, outcome: settlement.Outcome, pane) -> int:
     record = settlement.publish(run, name, reader, outcome)
+    if run.blind and blind.is_answering_status(record["status"]):
+        pane.show([f"xcheck lane {name}: answered (blind)"])
+        return 0
     pane.show([f"xcheck lane {name}: {record['status']} — {record['reason']}"])
-    pane.answer(name, reader.text if record.get("result_bytes") else "")
+    if not run.blind:
+        pane.answer(name, reader.text if record.get("result_bytes") else "")
     return 0
 
 

@@ -139,12 +139,19 @@ class Run:
 
     roster_free: list[str] = field(default_factory=list)
     roster_default: list[str] | None = None
+    blind: bool = False
 
     def lane(self, name: str) -> Lane:
         return self.lanes[name]
 
     def lane_dir(self, name: str) -> Path:
         return self.base / "lanes" / name
+
+    def result_path(self, name: str, *, draft: bool = False) -> Path:
+        """Canonical path for this lane's captured answer or diagnostic draft."""
+        if self.blind:
+            return self.lane_dir(name) / ("draft.md" if draft else "answer.md")
+        return self.base / f"RESULT-{name}.md"
 
     def store(self, name: str) -> Path | None:
         """The OpenCode store this lane spends from; None: the native default."""
@@ -166,6 +173,7 @@ class Run:
             "forced": self.forced or [], "epoch": self.epoch, "accounts": self.accounts or {},
             "workspaces": {n: str(self.workspace(n)) for n in self.lanes},
             "roster_free": self.roster_free,
+            "blind": self.blind,
         }
         if self.roster_default is not None:
             payload["roster_default"] = self.roster_default
@@ -185,6 +193,7 @@ class Run:
             forced=d.get("forced", []), epoch=d.get("epoch", 0.0), accounts=d.get("accounts", {}),
             roster_free=d.get("roster_free", []),
             roster_default=saved_default if isinstance(saved_default, list) else None,
+            blind=bool(d.get("blind", False)),
             workspaces=d.get("workspaces", {
                 n: str(Path(os.path.realpath(ROOT)) / ".lanes" / Lane.from_json(v).pool / n)
                 for n, v in d["lanes"].items()

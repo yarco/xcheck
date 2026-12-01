@@ -77,7 +77,7 @@ Record BASE, exact roster and command in your task tracker or conversation befor
 
 ## 5. Read and adjudicate
 
-After settlement, reread `STATUS.json` and all `RESULT-*.md`, including invalid answers. Native completion is required before an answer can be published. A complete-looking draft cannot override failure, interruption or an explicit timeout.
+After settlement on multi-lane runs (blind by default unless `--no-blind`), read `BASE/blind/MANIFEST.json` and every `BASE/blind/r-*.md` (`invalid` answers included), check premises against the real tree, record blind rulings in `BASE/ADJUDICATION.blind.md`, and then run `xcheck status --base B --reveal --adjudication BASE/ADJUDICATION.blind.md` for lane attribution, correlation groups, diagnostic drafts (`lanes/<lane>/draft.md`), and full diagnostics. On single-lane or `--no-blind` runs, reread `STATUS.json` and `RESULT-*.md` directly. Native completion is required before an answer can be published. A complete-looking draft cannot override failure, interruption or an explicit timeout.
 
 | Lane state | What it establishes |
 |---|---|

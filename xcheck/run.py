@@ -18,7 +18,7 @@ import sys
 import time
 from pathlib import Path
 
-from . import adapters, capacity, herdr, settlement, validate
+from . import adapters, blind as blind_mod, capacity, herdr, settlement, validate
 from .files import ROOT, Run, atomic_write, end_group, hold_life, is_alive, now
 BIN = Path(__file__).resolve().parent.parent / "bin" / "xcheck"
 STILL_RUNNING = 3
@@ -69,7 +69,8 @@ class RunError(Exception):
 
 def start(base: Path, lanes: list[adapters.Lane], mode: str, orch: str, web: bool,
           idle: int | None, cap: int | None, force_lanes: set[str], skip_capacity: bool, *,
-          roster_free: list[str] | None = None, roster_default: list[str] | None = None) -> int:
+          roster_free: list[str] | None = None, roster_default: list[str] | None = None,
+          blind: bool | None = None) -> int:
     base = base.resolve()
     if not base.is_relative_to(ROOT.resolve()):
         raise RunError(f"BASE must live under {ROOT} (got {base}); stage it as {ROOT}/<slug>")
@@ -126,26 +127,32 @@ def start(base: Path, lanes: list[adapters.Lane], mode: str, orch: str, web: boo
     if roster_default is None:
         default_names = {l.name for l in adapters.DEFAULT_ROSTER}
         roster_default = [l.name for l in lanes if l.name in default_names]
+    is_blind = (len(lanes) >= 2) if blind is None else (bool(blind) and len(lanes) >= 2)
     run = Run(base=base, lanes={l.name: l for l in lanes}, contract=contract,
               web=web, idle=idle, cap=cap, mode=mode, orch=orch, started=now(), panes={},
               herdr=ctx or {}, capacity=not skip_capacity, forced=sorted(force_lanes),
               epoch=time.time(), roster_free=roster_free or [], roster_default=roster_default,
+              blind=is_blind,
               accounts={n: {"name": a, "store": str(adapters.OPENCODE_ACCOUNTS[a])} for n, a in assigned.items()})
     try:
         for name in run.lanes:
             d = run.lane_dir(name)
             d.mkdir(parents=True)
-            (d / "message.txt").write_text(_message(web, run.lanes[name].kind), encoding="utf-8")
+            (d / "message.txt").write_text(_message(web, run.lanes[name].kind, blind=is_blind), encoding="utf-8")
+        if is_blind:
+            blind_mod.create_key(base, run.lanes)
         run.save()
     except BaseException:
+        blind_mod.key_path(base).unlink(missing_ok=True)
         shutil.rmtree(base / "lanes", ignore_errors=True)
         shutil.rmtree(base / ".packet", ignore_errors=True)
         (base / ".launched").rmdir()  # nothing started: the BASE stays usable
         raise
     atomic_write(base / "supervisor.pid", str(os.getpid()))  # for operators; liveness is the lock
     _alive = hold_life(base / "supervisor.alive")
-    print(f"xcheck: {len(run.lanes)} lanes ({mode}) → {', '.join(run.lanes)}", flush=True)
-    if run.accounts:
+    suffix = " [blind]" if run.blind else ""
+    print(f"xcheck: {len(run.lanes)} lanes ({mode}{suffix}) → {', '.join(run.lanes)}", flush=True)
+    if run.accounts and not run.blind:
         print("xcheck: OpenCode accounts → " + ", ".join(f"{n}: {a['name']}" for n, a in run.accounts.items()), flush=True)
     if run.capacity:
         # Before any lane holds a pool: an Agy account short on quota is rotated to one that covers
@@ -196,12 +203,17 @@ def settle_placement_failure(run, exc: herdr.HerdrError) -> None:
                         f"Herdr placement failed before this lane started: {exc}")
 
 
-def _message(web: bool, kind: str) -> str:
+def _message(web: bool, kind: str, *, blind: bool = False) -> str:
     shell = kind in ("grok", "opencode", "devin", "cline", "vibe")
     scope = SHELL_SCOPE if shell else (
         "use only tools that read (files, commands that change nothing"
         + (", web search" if web else "") + ").")
     deliver = DELIVER if shell else "Do not create, modify, or delete any file. " + DELIVER
+    if blind:
+        deliver = (
+            "Do not identify which lane you are; do not sign or attribute your answer to "
+            "a model, harness, or provider. " + deliver
+        )
     return MESSAGE.format(deliver=deliver, tool_scope=scope, web=(
         " Search the web when it can settle a fact your answer depends on, and cite"
         " the URLs you relied on." if web else " Do not use web search or web fetch tools."))
@@ -252,7 +264,7 @@ def _report_default_problems(run: Run, seen: set[str] | None = None, *, persist:
             status = e.get("status", "failed")
             reported.add(name)
             changed = True
-            if status != "done":
+            if status != "done" and not (blind_mod.is_active(run) and blind_mod.is_answering_status(status)):
                 reason = (e.get("reason") or "no reason recorded").replace("\n", " ")
                 msg = f"xcheck: DEFAULT-ROSTER PROBLEM — {name} {status}: {reason}"
                 print(msg, flush=True)
@@ -390,9 +402,14 @@ def wait(base: Path, timeout: int | None) -> int:
 
 def _still_running(run: Run) -> int:
     _report_default_problems(run)
+    tail = (
+        "Report any failed, skipped, timeout or interrupted row above now; its reason and stderr_tail "
+        "are in lanes/<lane>/exit.json. Keep answering lanes blinded until reveal."
+        if blind_mod.is_active(run)
+        else "Report any failed or skipped row above now; its reason and stderr_tail are in lanes/<lane>/exit.json."
+    )
     print(render_status(run) + "xcheck: still running; collection is pending. Retain one completion operation or "
-          "collect on an explicit request; do not schedule another master turn. "
-          "Report any failed or skipped row above now; its reason and stderr_tail are in lanes/<lane>/exit.json.", flush=True)
+          "collect on an explicit request; do not schedule another master turn. " + tail, flush=True)
     return STILL_RUNNING
 
 
@@ -443,11 +460,12 @@ def _wait(run: Run, children: dict[str, subprocess.Popen], until: float | None =
                     except Exception as error:
                         print(f"{name}: progress diagnostics unavailable ({type(error).__name__})", flush=True)
             time.sleep(POLL)
-    status = publish_status(run)
     if interrupted:
+        status = publish_status(run, all_settled=False)
         print(status + f"xcheck: supervisor interrupted ({interrupted[0]}); "
               f"reattach with: xcheck wait --base {run.base}", flush=True)
         return 130
+    status = publish_status(run, all_settled=True)
     (run.base / ".done").touch()
     print(status, flush=True)
     return 0
@@ -586,8 +604,8 @@ def status_rows(run: Run) -> list[dict]:
     return rows
 
 
-def render_status(run: Run, rows: list[dict] | None = None) -> str:
-    """Read-only projection. Observers never publish stale shared snapshots."""
+def render_named_status(run: Run, rows: list[dict] | None = None) -> str:
+    """Read-only named status projection."""
     rows = status_rows(run) if rows is None else rows
     lines = [f"# xcheck status — {run.base}", "",
              f"- mode `{run.mode}` · orchestrator `{run.orch}` · started {run.started}", "",
@@ -596,14 +614,40 @@ def render_status(run: Run, rows: list[dict] | None = None) -> str:
         note = (r.get("reason") or "").replace("|", "\\|").replace("\n", " ")
         lane = f"{r['lane']} ({r['account']})" if r.get("account") else r["lane"]
         lines.append(f"| {lane} | {r['status']} | {r.get('seconds', '')} | {note} |")
-    text = "\n".join(lines) + "\n"
-    return text
+    return "\n".join(lines) + "\n"
 
 
-def publish_status(run: Run) -> str:
+def render_status(run: Run, rows: list[dict] | None = None) -> str:
+    """Read-only projection. Observers never publish stale shared snapshots."""
+    if rows is None and blind_mod.is_active(run):
+        return blind_mod.render_status(run)
+    return render_named_status(run, rows)
+
+
+def status_json(run: Run) -> str:
+    """Read-only JSON status projection (blinded while unrevealed)."""
+    if blind_mod.is_active(run):
+        settled = all(_exit_path(run, name).exists() for name in run.lanes)
+        payload, _ = blind_mod.build_status_artifacts(run, settled=settled)
+        return json.dumps(payload, indent=2)
+    return json.dumps(
+        {"base": str(run.base), "mode": run.mode, "orch": run.orch, "started": run.started,
+         "contract": vars(run.contract), "lanes": status_rows(run)},
+        indent=2,
+    )
+
+
+def publish_status(run: Run, *, all_settled: bool | None = None) -> str:
     """Only the supervisor holding supervisor.alive publishes shared summaries."""
+    if blind_mod.is_active(run):
+        settled = all_settled if all_settled is not None else all(_exit_path(run, name).exists() for name in run.lanes)
+        manifest = blind_mod.materialize(run) if settled else None
+        payload, text = blind_mod.build_status_artifacts(run, settled=settled, manifest=manifest)
+        atomic_write(run.base / "STATUS.json", json.dumps(payload, indent=2))
+        atomic_write(run.base / "STATUS.md", text)
+        return text
     rows = status_rows(run)
-    text = render_status(run, rows)
+    text = render_named_status(run, rows)
     atomic_write(run.base / "STATUS.json", json.dumps(
         {"base": str(run.base), "mode": run.mode, "orch": run.orch, "started": run.started,
          "contract": vars(run.contract), "lanes": rows}, indent=2))

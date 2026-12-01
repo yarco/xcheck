@@ -49,11 +49,18 @@ class Activity:
 
 
 def snapshot(run, name):
+    from . import blind
+
     directory = run.lane_dir(name)
     live = is_alive(directory / 'alive') if not (directory / 'exit.json').exists() else False
     result = dict(lane=name, live=live, explicit_cap=run.cap, explicit_idle=run.idle or None)
     try:  # a settled lane reports its outcome, not the last phase it reached
-        result['status'] = json.loads((directory / 'exit.json').read_text())['status']
+        status = json.loads((directory / 'exit.json').read_text())['status']
+        if blind.is_active(run) and blind.is_answering_status(status):
+            result['status'] = 'answered'
+            result['note'] = 'Settled answering lane metadata is withheld until reveal.'
+            return result
+        result['status'] = status
     except (OSError, ValueError, KeyError, TypeError):
         pass
     for filename, key in [('activity.json', 'stream'), ('phase.json', 'phase')]:

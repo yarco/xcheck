@@ -6,7 +6,7 @@
   xcheck run    ... --detach  start the supervisor in the background and return
   xcheck wait   --base B [--timeout S]   block until the run ends (exit 3 = still
                 running after S seconds); also reattaches if the supervisor died
-  xcheck status --base B      render STATUS from files, no waiting
+  xcheck status --base B [--reveal [--adjudication FILE]] [--json]  render STATUS or reveal blind attribution
   xcheck activity --base B [--lane NAME] [--json]  compact native progress metadata
   xcheck doctor               check adapter flags and model pins against installed CLIs
   xcheck capacity [--lanes …] read each lane's quota pool now (no inference)
@@ -60,6 +60,8 @@ def main() -> int:
     r.add_argument("--force-lane", action="append", default=[], metavar="NAME",
                    help="launch this lane even if capacity says no (record why in chat)")
     r.add_argument("--skip-capacity", action="store_true", help="no capacity probe (tests, smoke runs)")
+    r.add_argument("--no-blind", action="store_true",
+                   help="disable default double-blind result delivery for multi-lane runs (diagnostics, qualifications)")
     r.add_argument("--detach", action="store_true",
                    help="return once launched; retain one wait or verified completion callback")
 
@@ -70,6 +72,11 @@ def main() -> int:
     w.add_argument("--timeout", type=int, help="return with exit 3 after this many seconds")
     st = sub.add_parser("status")
     st.add_argument("--base", required=True, type=Path)
+    st.add_argument("--reveal", action="store_true",
+                    help="reveal blind lane attribution, full timings, and diagnostics (read-only on STATUS)")
+    st.add_argument("--adjudication", type=Path,
+                    help="blind adjudication file verified and hashed into reveal.json before reveal")
+    st.add_argument("--json", action="store_true", help="emit JSON output")
     ca = sub.add_parser("cancel", help="explicitly cancel owned lanes; waiting never cancels")
     ca.add_argument("--base", required=True, type=Path)
     ca.add_argument("--lane")
@@ -118,11 +125,18 @@ def main() -> int:
                 if free_devin in adapters.DEFAULT_ROSTER and free_devin.kind != a.orch:
                     roster_free.append(free_devin.name)
             return run.start(a.base, lanes + automatic, a.mode, a.orch, a.web == "live", a.idle, a.cap,
-                             set(a.force_lane), a.skip_capacity, roster_free=roster_free)
+                             set(a.force_lane), a.skip_capacity, roster_free=roster_free, blind=not a.no_blind)
         if a.cmd == "wait":
             return run.wait(a.base, a.timeout)
         if a.cmd == "status":
-            print(run.render_status(run.launched(a.base.resolve())))
+            if a.adjudication is not None and not a.reveal:
+                raise ValueError("--adjudication requires --reveal")
+            current = run.launched(a.base.resolve())
+            if a.reveal:
+                from xcheck import blind
+                print(blind.reveal(current, a.adjudication, as_json=a.json))
+                return 0
+            print(run.status_json(current) if a.json else run.render_status(current))
             return 0
         if a.cmd == "cancel":
             return run.cancel(run.launched(a.base.resolve()), a.lane, a.reason)
