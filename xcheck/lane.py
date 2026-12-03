@@ -143,9 +143,7 @@ def _run_lane(run: Run, name: str, outcome: settlement.Outcome) -> int:
     if missing:
         return finish("skipped",
                       f"auth-required: {', '.join(missing)} is empty in the environment xcheck ran in")
-    blocked = (adapters.claude_problem(allow_missing=True)
-               if lane.kind == "claude" and run.capacity and name not in run.forced
-               else adapters.unavailable(lane))
+    blocked = adapters.unavailable(lane)
     if blocked:
         return finish("skipped", blocked)
     # One permit per lane, across all runs. Waiting invokes no model.
@@ -200,29 +198,14 @@ def _run_lane(run: Run, name: str, outcome: settlement.Outcome) -> int:
         # orchestrator sandbox when the runner lives in a Herdr pane.
         if run.capacity and name not in run.forced:
             atomic_write(d / "phase.json", json.dumps(dict(phase="checking_capacity")))
-            same_pool = held.active
-            from . import claude_auth
-            try:
-                with claude_auth.bounded(admission_deadline if lane.kind == "claude" else None):
-                    reading = capacity.read(lane, same_pool)
-                    reading = claude_auth.admit(
-                        lane, reading, same_pool,
-                        lambda phase: atomic_write(d / "phase.json", json.dumps(dict(phase=phase))),
-                        pool_fds=held.filenos(), deadline=admission_deadline, show=pane.show)
-                    if lane.kind == "claude" and reading.ok:
-                        blocked = adapters.claude_problem()
-                        if blocked:
-                            return finish("skipped", blocked)
-            except claude_auth.DeadlineExpired:
-                return finish("timeout", f"Claude authentication exceeded the {run.cap}s admission cap")
+            reading = capacity.read(lane, held.active)
+            # The admission decision outlives the pane that displays it.
+            atomic_write(d / "capacity.json", json.dumps(dict(status=reading.status, note=reading.note,
+                                                              at=time.strftime("%Y-%m-%dT%H:%M:%SZ", time.gmtime()))))
             note = f"{reading.status}: {reading.note}"
             pane.show([f"xcheck lane {name}: capacity {note}"])
             if not reading.ok:
                 return finish("skipped", note)
-        if lane.kind == "claude" and (not run.capacity or name in run.forced):
-            blocked = adapters.claude_problem()
-            if blocked:
-                return finish("skipped", blocked)
         atomic_write(d / "phase.json", json.dumps(dict(phase="starting")))
         if name in run.roster_free and lane.kind == "opencode":
             from . import models

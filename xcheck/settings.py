@@ -22,7 +22,7 @@ def load() -> dict:
         # Config contents and OS error strings can contain private data.
         raise ValueError("cannot read xcheck local configuration as JSON") from error
     paths = {"caller_context_helper", "free_roster", "agy_rotate_command", "agy_egress_command",
-             "claude_login_command", "vibe_account_command"}
+             "vibe_account_command"}
     keys = paths | {"default_lanes", "free_lanes_per_provider", "opencode_accounts", "opencode_lanes_per_account",
                     "pool_concurrency"}
     if not isinstance(data, dict) or data.keys() - keys:
@@ -35,7 +35,7 @@ def load() -> dict:
             path = Path(value).expanduser()
             if not path.is_absolute():
                 raise ValueError(f"{key} must be an absolute path or start with ~/")
-            if key in ("claude_login_command", "vibe_account_command") and (not path.is_file() or not os.access(path, os.X_OK)):
+            if key == "vibe_account_command" and (not path.is_file() or not os.access(path, os.X_OK)):
                 raise ValueError(f"{key} must name an existing executable file")
             data[key] = path
     if "opencode_accounts" in data:
@@ -80,7 +80,7 @@ def load() -> dict:
 
 def apply() -> None:
     """Apply only explicit overrides; absent config keeps the existing setup."""
-    from . import adapters, capacity, claude_auth, freeroster, herdr, pools
+    from . import adapters, capacity, freeroster, herdr, pools
 
     data = load()
     pools.LIMITS.update(data.get("pool_concurrency", {}))
@@ -110,8 +110,6 @@ def apply() -> None:
     if "vibe_account_command" in data:
         from . import vibe
         vibe.ACCOUNT_COMMAND = data["vibe_account_command"]
-    if "claude_login_command" in data:
-        claude_auth.LOGIN_COMMAND = data["claude_login_command"]
     if "free_roster" in data:
         adapters.FREE_ROSTER = data["free_roster"]
         adapters.OPT_IN = (*adapters.PINNED_OPT_IN, *adapters.free_lanes(adapters.FREE_ROSTER))

@@ -343,7 +343,7 @@ def _unadmitted_default_lanes(run: Run) -> list[tuple[str, str | None]]:
                 phase = raw_phase
         except (OSError, ValueError):
             pass
-        if phase in ("running", "waiting_for_login", "waiting_for_pool"):
+        if phase in ("running", "waiting_for_pool"):
             continue
         pending.append((name, phase))
     return pending

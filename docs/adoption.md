@@ -21,7 +21,7 @@ The real installer publishes a read-only content-addressed snapshot under `~/.lo
 | Harness | Transport | Local prerequisites |
 |---|---|---|
 | Codex | `codex exec --json` | Native CLI and existing ChatGPT login |
-| Claude Code | `claude -p` stream JSON | Native CLI and first-party Claude subscription login |
+| Claude Code | `claude -p` stream JSON | Native CLI and a one-year `claude setup-token` subscription token in the login Keychain |
 | Cline | Native headless JSON | Native CLI and Cline OAuth login; opt-in, exact free-model admission, no non-inference quota meter |
 | Grok | Native ACP via acpx | Native CLI, stored login, currently admitted CLI version |
 | Agy | Antigravity ACP via acpx | Separately installed server, native Keychain login, `agy` quota meter, macOS Seatbelt |

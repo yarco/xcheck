@@ -4,7 +4,7 @@ xcheck reads the operator's ~/.claude.json, ~/.acpx/config.json,
 ~/.config/devin/config.json, ~/.codex and ~/.grok, and the Agy server under
 ~/.local, some of them at import time. Tests must neither depend on nor touch
 the real ones, so every worker gets an empty home holding only a Grok login
-stub and the fake Agy server."""
+stub, the fake Agy server and a fake `security` for Keychain lookups."""
 
 import atexit
 import json
@@ -23,6 +23,12 @@ os.environ["HOME"] = str(HOME)
 for name in ("XCHECK_GROK_HOME", "XCHECK_AGY_ACP_DIR", "XCHECK_ROOT", "XCHECK_CONFIG"):
     os.environ.pop(name, None)
 os.environ["XCHECK_ROOT"] = str(HOME / "runs")
+# Keychain lookups (xcheck's Claude token, the Agy login) run `security`: tests
+# get the fake on PATH, never the operator's login Keychain.
+fakebin = HOME / "fake-bin"
+fakebin.mkdir()
+(fakebin / "security").symlink_to(Path(__file__).resolve().parent / "fake" / "harness")
+os.environ["PATH"] = f"{fakebin}{os.pathsep}{os.environ.get('PATH', '')}"
 (HOME / ".grok").mkdir()
 (HOME / ".grok" / "auth.json").write_text("{}")
 agy = HOME / ".local" / "lib" / "antigravity-acp"

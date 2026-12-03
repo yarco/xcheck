@@ -751,7 +751,8 @@ def _claude_launch(lane: Lane, work: Path, message: Path, log: Path, web: bool) 
     validated review servers; `--tools` lists the built-ins and
     `--allowedTools` pre-approves them and each server by name; account
     connectors are disallowed. The installed binary is the runner's direct
-    child and holds the pool itself. The ACP form of this lane
+    child and holds the pool itself. It authenticates only with xcheck's
+    long-lived token (`claude_token`), never the interactive login. The ACP form of this lane
     (xcheck-acpx + claude-agent-acp) is kept on the `acp/claude` branch."""
     servers = _claude_review_servers(web)
     tools = ["Read", *(["WebSearch", "WebFetch"] if web else [])]
@@ -765,30 +766,41 @@ def _claude_launch(lane: Lane, work: Path, message: Path, log: Path, web: bool) 
             "--debug-file", str(log),
             # Partial messages show native output during a long think.
             "--output-format", "stream-json", "--verbose", "--include-partial-messages"]
-    return Launch(argv, message, env_set={"DISABLE_AUTOUPDATER": "1"})
+    from . import claude_token
+    try:
+        additions = claude_token.env()
+    except claude_token.Missing as error:
+        raise Unavailable(str(error)) from None
+    except OSError as error:
+        raise Unavailable(f"startup-unavailable: {error}") from None
+    return Launch(argv, message, env_set=additions)
 
 
-def claude_problem(*, allow_missing: bool = False) -> str | None:
-    """A subscription lane must prove the claude.ai login in the scrubbed lane
-    environment, and the installed CLI must still list the flags it relies on."""
-    env = lane_env(Launch([], None), Path.cwd())
+def claude_problem() -> str | None:
+    """A Claude lane needs xcheck's long-lived subscription token (see
+    `claude_token`), which `claude auth status` in the scrubbed lane
+    environment must report as a first-party OAuth token, and the installed CLI
+    must still list the flags it relies on. Nothing here prompts or refreshes."""
+    from . import claude_token
     claude = shutil.which("claude")
     if not claude:
         return "startup-unavailable: claude is not on PATH"
+    try:
+        env = lane_env(Launch([], None, env_set=claude_token.env()), Path.cwd())
+    except claude_token.Missing as error:
+        return str(error)
+    except OSError as error:
+        return f"startup-unavailable: {error}"
     try:
         out = subprocess.run([claude, "auth", "status", "--json"],
                              env=env, stdin=subprocess.DEVNULL, capture_output=True, text=True, timeout=10)
         auth = json.loads(out.stdout) if out.returncode in (0, 1) else {}
     except (OSError, subprocess.SubprocessError, ValueError):
         auth = {}
-    missing = (allow_missing and isinstance(auth, dict) and auth.get("loggedIn") is False
-               and auth.get("authMethod") in (None, "none", "claude.ai")
-               and auth.get("apiProvider") in (None, "firstParty"))
-    if not (missing or (isinstance(auth, dict) and auth.get("loggedIn") and out.returncode == 0
-                        and auth.get("authMethod") == "claude.ai" and auth.get("apiProvider") == "firstParty")):
-        return ("auth-required: `claude auth status` is not a first-party claude.ai subscription login "
-                "(scrubbed routing overrides expose a different source, or the Keychain login is missing); "
-                "run claude once to refresh it")
+    if not (isinstance(auth, dict) and auth.get("loggedIn") and out.returncode == 0
+            and auth.get("authMethod") == "oauth_token" and auth.get("apiProvider") == "firstParty"):
+        return ("auth-required: `claude auth status` does not report xcheck's Claude token as a first-party "
+                f"subscription login (a routing override shadows it, or the CLI changed): {claude_token.SETUP}")
     try:
         help_text = subprocess.run([claude, "--help"], env=env, stdin=subprocess.DEVNULL,
                                    capture_output=True, text=True, timeout=10).stdout

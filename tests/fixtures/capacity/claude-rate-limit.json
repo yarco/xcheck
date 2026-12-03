@@ -1,0 +1,23 @@
+{
+  "type": "rate_limit_event",
+  "rate_limit_info": {
+    "status": "allowed",
+    "resetsAt": 1796302800,
+    "rateLimitType": "five_hour",
+    "overageStatus": "rejected",
+    "overageDisabledReason": "out_of_credits",
+    "isUsingOverage": false,
+    "unifiedWindows": {
+      "five_hour": {
+        "utilization": 0.42,
+        "resetsAt": 1796302800,
+        "status": "allowed"
+      },
+      "seven_day": {
+        "utilization": 0.04,
+        "resetsAt": 1796871600,
+        "status": "allowed"
+      }
+    }
+  }
+}

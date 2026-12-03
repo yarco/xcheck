@@ -1167,8 +1167,8 @@ class Capacity(unittest.TestCase):
         from xcheck import capacity as c
         self.assertEqual(c.codex_windows(self.fixture("codex-rate-limits.json")),
                          {"primary 300m": 0.0, "secondary 10080m": 60.0})
-        self.assertEqual(c.claude_windows(self.fixture("claude-usage.json"), "opus"),
-                         {"session 0": 20.0, "weekly_all 1": 55.0})  # limits[] wins over flat keys
+        self.assertEqual(c.claude_windows(self.fixture("claude-rate-limit.json")["rate_limit_info"]),
+                         {"five_hour": 58.0, "seven_day": 96.0})
         self.assertEqual(c.grok_windows(self.fixture("grok-credits.json")),
                          {"weekly GrokBuild 0": 83.0, "weekly credits": 80.0})
         report = self.fixture("agy-usage.json")
@@ -1180,30 +1180,20 @@ class Capacity(unittest.TestCase):
         with self.assertRaisesRegex(ValueError, "Gemini"):
             c.agy_windows(report["command"]["data"], "claude-sonnet-4-6")
 
-    def test_claude_scoped_cap_binds_only_its_model_family(self):
+    def test_every_claude_window_binds_and_a_rejected_one_has_nothing_left(self):
         from xcheck import capacity as c
-        flat = {"five_hour": {"utilization": 10}, "seven_day": {"utilization": 10}, "seven_day_opus": None}
-        caps = [{"kind": "session", "percent": 10}, {"kind": "weekly_all", "percent": 10},
-                {"kind": "weekly_scoped", "percent": 95, "scope": {"model": {"display_name": "Opus"}}}]
-        payload = {**flat, "limits": caps}
-        self.assertEqual(c.judge(c.claude_windows(payload, "opus"), 10).status, "reserve-low")
-        self.assertEqual(c.judge(c.claude_windows(payload, "sonnet"), 10).status, "eligible")
-        unknown = {**flat, "limits": [*caps[:2], {"kind": "weekly_scoped", "percent": 95, "scope": {"id": "x"}}]}
-        self.assertEqual(c.judge(c.claude_windows(unknown, "sonnet"), 10).status, "reserve-low")
-        self.assertEqual(c.claude_windows(flat, "opus"), {"five_hour": 90.0, "seven_day": 90.0})
+        windows = {"five_hour": {"utilization": 0.1}, "seven_day_opus": {"utilization": 0.95}}
+        self.assertEqual(c.judge(c.claude_windows({"unifiedWindows": windows}), 10).status, "reserve-low")
+        rejected = {"five_hour": {"utilization": 0.2, "status": "rejected"}}
+        self.assertEqual(c.claude_windows({"unifiedWindows": rejected}), {"five_hour": 0.0})
 
-    def test_present_but_unusable_claude_limits_never_fall_back_to_flat(self):
+    def test_malformed_claude_windows_fail_closed(self):
         from xcheck import capacity as c
-        flat = {"five_hour": {"utilization": 0}, "seven_day": {"utilization": 0}}
-        # A present-but-malformed authoritative field must fail closed, never
-        # fall through to the legacy flat keys.
-        for bad in (None, "junk", {}):
-            with self.subTest(limits=bad):
-                with self.assertRaises(ValueError):
-                    c.claude_windows({**flat, "limits": bad}, "opus")
-        self.assertEqual(c.claude_windows({**flat, "limits": []}, "opus"), {})  # no window → unknown
-        # Absent limits keep the documented legacy read.
-        self.assertEqual(c.claude_windows(flat, "opus"), {"five_hour": 100.0, "seven_day": 100.0})
+        for bad in (None, "junk", {}, {"unifiedWindows": None}, {"unifiedWindows": {}},
+                    {"unifiedWindows": {"five_hour": "x"}}, {"unifiedWindows": {"five_hour": {}}},
+                    {"unifiedWindows": {"five_hour": {"utilization": True}}}):
+            with self.subTest(info=bad), self.assertRaises(ValueError):
+                c.claude_windows(bad)
 
     def test_a_signal_during_a_probe_is_not_an_unreadable_meter(self):
         from xcheck import capacity as c, lane
@@ -1211,35 +1201,6 @@ class Capacity(unittest.TestCase):
             raise lane._Stop("SIGTERM")
         with patch.dict(c.METERS, {"grok": stopped}), self.assertRaises(lane._Stop):
             c.read(Lane("grok", "grok-4.7", "low"))
-
-    def claude_throttled(self, responses):
-        """Read the Claude meter while `_get` plays `responses` (a Retry-After, or None, per 429; then a payload)."""
-        import urllib.error
-        from xcheck import capacity as c
-        calls, sleeps = iter(responses), []
-        def get(*_, **kwargs):
-            r = next(calls)
-            if isinstance(r, dict):
-                return r
-            raise urllib.error.HTTPError("u", 429, "Too Many Requests", {"Retry-After": r} if r else {}, None)
-        login = Mock(returncode=0, stdout=json.dumps({"claudeAiOauth": {"accessToken": "t"}}))
-        with patch.dict(os.environ, {c.CLAUDE_MANUAL[0]: "", c.CLAUDE_MANUAL[1]: ""}), \
-                patch.object(c.subprocess, "run", return_value=login), patch.object(c, "_get", get), \
-                patch.object(c.time, "sleep", sleeps.append):
-            return c.read(Lane("claude", "claude-opus-5-5", "high")), sleeps
-
-    def test_claude_meter_backs_off_through_a_brief_throttle(self):
-        payload = {"limits": [{"kind": "session", "percent": 10}]}
-        reading, sleeps = self.claude_throttled([None, None, "5", payload])
-        self.assertEqual(reading.status, "eligible", reading)
-        self.assertEqual(sleeps, [2.0, 4.0, 5.0])
-
-    def test_claude_meter_fails_closed_past_the_throttle_budget(self):
-        reading, sleeps = self.claude_throttled([None] * 10)
-        self.assertEqual(reading.status, "capacity-unknown")
-        self.assertEqual(sleeps, [2.0, 4.0, 8.0, 16.0])  # the next 32 s would pass 30 s
-        reading, sleeps = self.claude_throttled(["120"])
-        self.assertEqual((reading.status, sleeps), ("capacity-unknown", []))
 
     def test_capacity_command_and_run_count_pool_sharing_alike(self):
         from xcheck import capacity as c
@@ -1296,12 +1257,15 @@ class Capacity(unittest.TestCase):
 
     def test_unreadable_meters_fail_closed_and_logins_are_named(self):
         from xcheck import capacity as c
+        from xcheck import claude_token
         lane = Lane("claude", "claude-opus-5-5", "high")
         for code, status in ((44, "auth-required"), (36, "capacity-unknown")):
-            with patch.dict(os.environ, {"XCHECK_CLAUDE_REMAINING": "", "XCHECK_CLAUDE_REMAINING_AT": ""}), \
-                 patch.object(c.subprocess, "run") as run:
+            with patch.object(claude_token.subprocess, "run") as run:
                 run.return_value = subprocess.CompletedProcess([], code, "", "")
-                self.assertEqual(c.read(lane).status, status)
+                reading = c.read(lane)
+                self.assertEqual(reading.status, status)
+                if code == 44:
+                    self.assertIn("claude setup-token", reading.note)
         with patch.dict(c.METERS, {"grok": Mock(side_effect=RuntimeError("boom"))}):
             self.assertEqual(c.read(Lane("grok", "grok-4.7", "low")).status, "capacity-unknown")
 
@@ -1312,15 +1276,6 @@ class Capacity(unittest.TestCase):
         self.assertEqual(agy_windows(data, "gemini-4-hydrogen"), {"gemini-weekly": 0.0})
         with self.assertRaises(KeyError):
             agy_windows({"groups": []}, "gemini-4-hydrogen")
-
-    def test_manual_claude_reading_must_be_fresh(self):
-        from datetime import datetime, timedelta, timezone
-        from xcheck import capacity as c
-        lane = Lane("claude", "claude-opus-5-5", "high")
-        for age, status in ((10, "eligible"), (900, "capacity-unknown")):
-            at = (datetime.now(timezone.utc) - timedelta(seconds=age)).isoformat()
-            with patch.dict(os.environ, {"XCHECK_CLAUDE_REMAINING": "40", "XCHECK_CLAUDE_REMAINING_AT": at}):
-                self.assertEqual(c.read(lane).status, status)
 
 
 class Installation(unittest.TestCase):
@@ -1845,7 +1800,10 @@ class EndToEnd(unittest.TestCase):
             work = workpath(self.root, self.base, adapters.parse_lane(lane))
             # The Agy server may write only inside its lane: it dumps into its workspace.
             seen = json.loads((work / "env.agy.json" if kind == "agy" else dump.with_suffix(f".{kind}.json")).read_text())
-            self.assertFalse(set(leak) & set(seen), f"{kind} saw {set(leak) & set(seen)}")
+            leaked = set(leak) & set(seen)
+            if kind == "claude" and seen.get("CLAUDE_CODE_OAUTH_TOKEN") == "sk-ant-oat01-" + "fake-xcheck-token-" + "0" * 18:
+                leaked.discard("CLAUDE_CODE_OAUTH_TOKEN")  # xcheck's own token, never the orchestrator's
+            self.assertFalse(leaked, f"{kind} saw {leaked}")
             self.assertEqual(seen.get("GROK_TELEMETRY_ENABLED"), "0")
             self.assertEqual(seen.get("HERDR_SOCKET_PATH"), "/nonexistent/xcheck-lanes-have-no-herdr.sock", kind)
             self.assertEqual(seen.get("XCHECK_LANE"), "1", kind)  # ~/.zshrc then loads no secrets

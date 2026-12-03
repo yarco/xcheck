@@ -14,7 +14,7 @@ from unittest.mock import Mock, patch
 
 import test_settlement as support
 from test_final_repairs import GOOD
-from xcheck import activity, adapters, capacity, claude_auth, files, grok, lane, run, settlement
+from xcheck import activity, adapters, capacity, files, grok, lane, run, settlement
 
 
 class PeerReview(unittest.TestCase):
@@ -38,22 +38,6 @@ class PeerReview(unittest.TestCase):
             self.assertTrue(released.is_set())
         finally:
             worker.join()
-
-    def test_auth_display_failure_does_not_abort_refresh(self):
-        peer = adapters.Lane('claude', 'claude-opus-5-5', 'high')
-        (self.root / '.pools/claude').mkdir(parents=True)
-        outcome = settlement.Outcome()
-        display = lane.Display(outcome)
-        expired = capacity.Reading('auth-required', 'expired')
-        ready = capacity.Reading('eligible', 'ready')
-        with patch.object(claude_auth, 'ROOT', self.root), \
-             patch.object(capacity, 'read', side_effect=[expired, ready]), \
-             patch.object(claude_auth, '_command', return_value=0) as refresh, \
-             patch('builtins.print', side_effect=BrokenPipeError):
-            self.assertIs(claude_auth.admit(peer, expired, 1, lambda p: None,
-                           pool_fds=(0,), show=display.show), ready)
-        refresh.assert_called_once()
-        self.assertEqual(outcome.diagnostics[0]['kind'], 'display')
 
     def test_header_failure_is_display_only(self):
         current, peer = self.current()

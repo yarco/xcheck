@@ -2,6 +2,7 @@
 
 import copy
 import json
+import os
 import io
 import pathlib
 import subprocess
@@ -18,63 +19,107 @@ sys.path.insert(0, str(pathlib.Path(__file__).resolve().parent.parent))
 from xcheck import adapters, capacity, files, models
 
 
-class ClaudeExpiry(unittest.TestCase):
-    def reading(self, expires="missing"):
-        credentials = {"accessToken": "secret-not-for-diagnostics"}
-        if expires != "missing":
-            credentials["expiresAt"] = expires
-        login = Mock(returncode=0, stdout=json.dumps({"claudeAiOauth": credentials}))
-        with patch.dict("os.environ", dict.fromkeys(capacity.CLAUDE_MANUAL, "")), \
-                patch.object(capacity.subprocess, "run", return_value=login), \
-                patch.object(capacity, "_get", return_value={"five_hour": {"utilization": 5}}) as http:
+class ClaudeMeter(unittest.TestCase):
+    """The Claude meter is one native probe turn on xcheck's long-lived token."""
+    TOKEN = "sk-ant-oat01-" + "secret-not-for-diagnostics"
+
+    def reading(self, *events, token=TOKEN, returncode=0):
+        from xcheck import claude_token
+        stdout = "\n".join(json.dumps(e) for e in events)
+        probe = Mock(returncode=returncode, stdout=stdout)
+        read = (Mock(side_effect=claude_token.Missing("auth-required: no xcheck Claude token: run x"))
+                if token is None else Mock(return_value=token))
+        run = Mock(return_value=(probe.stdout, probe.returncode))
+        with patch.object(claude_token, "read", read), \
+                patch.dict("os.environ", {"ANTHROPIC_API_KEY": "leak", "CLAUDE_CODE_OAUTH_TOKEN": "orchestrator"}), \
+                patch.object(capacity, "_probe", run):
             result = capacity.read(adapters.Lane("claude", "claude-opus-5-5", "high"))
-            return result, http.call_count
+            return result, run
 
-    def test_expired_token_never_reaches_http(self):
-        result, calls = self.reading(time.time() * 1000 - 1)
-        self.assertEqual((result.status, calls), ("auth-required", 0))
-        self.assertIn("expired", result.note)
-        self.assertNotIn("secret-not-for-diagnostics", result.note)
+    def limits(self, five_hour, seven_day=0.1):
+        return {"type": "rate_limit_event", "rate_limit_info": {"status": "allowed", "unifiedWindows": {
+            "five_hour": {"utilization": five_hour}, "seven_day": {"utilization": seven_day}}}}
 
-    def test_valid_or_missing_expiry_preserves_reading(self):
-        for expires in [time.time() * 1000 + 3600000, "missing"]:
-            with self.subTest(expires=expires):
-                result, calls = self.reading(expires)
-                self.assertEqual((result.status, calls), ("eligible", 1))
+    def test_probe_reads_native_windows_with_only_xchecks_token(self):
+        result, run = self.reading(self.limits(0.4), {"type": "result", "is_error": False, "result": "OK"})
+        self.assertEqual(result.status, "eligible", result)
+        argv, _cwd, env = run.call_args.args
+        self.assertEqual(argv[argv.index("--model") + 1], "claude-opus-5-5")
+        self.assertIn("--restricted", argv)
+        self.assertIn("--system-prompt", argv)
+        self.assertEqual(env["CLAUDE_CODE_OAUTH_TOKEN"], self.TOKEN)
+        self.assertNotIn("ANTHROPIC_API_KEY", env)
 
-    def test_near_expiry_is_rejected_before_it_can_expire_during_http(self):
-        with patch.object(capacity.time, "time", return_value=1000):
-            for seconds in [1, 30, 60]:
-                result, calls = self.reading((1000 + seconds) * 1000)
-                self.assertEqual((result.status, calls), ("auth-required", 0))
-            result, calls = self.reading(1061 * 1000)
-            self.assertEqual((result.status, calls), ("eligible", 1))
+    def test_low_window_is_reserve_low(self):
+        result, _ = self.reading(self.limits(0.95))
+        self.assertEqual(result.status, "reserve-low", result)
 
-    def test_malformed_present_expiry_fails_closed_without_http(self):
-        for expires in [None, True, 0, -1, "123", float("nan"), float("inf")]:
-            with self.subTest(expires=expires):
-                result, calls = self.reading(expires)
-                self.assertEqual((result.status, calls), ("capacity-unknown", 0))
+    def test_missing_token_is_auth_required_without_a_probe(self):
+        result, run = self.reading(token=None)
+        self.assertEqual(result.status, "auth-required", result)
+        run.assert_not_called()
 
-    def test_retry_after_invalid_values_and_http_dates(self):
-        for value in [None, "0", "-1", "NaN", "inf", "garbage"]:
-            self.assertEqual(capacity.throttle_pause(value, 0), 2)
-        with patch.object(capacity.time, "time", return_value=1000):
-            at = format_datetime(datetime.fromtimestamp(1010, timezone.utc), usegmt=True)
-            self.assertEqual(capacity.throttle_pause(at, 0), 10)
-        self.assertEqual(capacity.throttle_pause("5", 0), 5)
+    def test_refused_token_is_auth_required_and_never_echoed(self):
+        result, _ = self.reading({"type": "result", "is_error": True,
+                                  "result": "Failed to authenticate. API Error: 401 OAuth token revoked"}, returncode=1)
+        self.assertEqual(result.status, "auth-required", result)
+        self.assertIn("claude setup-token", result.note)
+        self.assertNotIn(self.TOKEN, result.note)
 
-    def test_tiny_positive_retry_after_is_attempt_bounded(self):
-        import urllib.error
-        login = Mock(returncode=0, stdout=json.dumps({"claudeAiOauth": {"accessToken": "t"}}))
-        error = urllib.error.HTTPError("u", 429, "Too Many Requests", {"Retry-After": "0.000001"}, None)
-        with patch.dict("os.environ", dict.fromkeys(capacity.CLAUDE_MANUAL, "")), \
-                patch.object(capacity.subprocess, "run", return_value=login), \
-                patch.object(capacity, "_get", side_effect=error) as http, \
-                patch.object(capacity.time, "sleep"):
-            result = capacity.read(adapters.Lane("claude", "claude-opus-5-5", "high"))
-        self.assertEqual(result.status, "capacity-unknown")
-        self.assertEqual(http.call_count, 5)
+    def test_only_a_refused_credential_is_auth_required(self):
+        for message in ("Prompt is too long: 250000 tokens > 200000", "You've hit your limit · resets 7pm",
+                        "This OAuth credential is only authorized for use with Claude Code"):
+            with self.subTest(message=message):
+                result, _ = self.reading({"type": "result", "is_error": True, "result": message}, returncode=1)
+                self.assertEqual(result.status, "capacity-unknown", result)
+        result, _ = self.reading({"type": "result", "is_error": True,
+                                  "result": "Not logged in · Please run /login"}, returncode=1)
+        self.assertEqual(result.status, "auth-required", result)
+
+    def test_a_rejected_unlisted_limit_leaves_nothing(self):
+        event = self.limits(0.1)
+        event["rate_limit_info"].update(status="rejected", rateLimitType="seven_day_opus")
+        result, _ = self.reading(event)
+        self.assertEqual(result.status, "reserve-low", result)
+        self.assertIn("seven_day_opus rejected", result.note)
+
+    def test_paid_overage_in_use_is_never_spent(self):
+        for value in (True, "true", None):
+            with self.subTest(isUsingOverage=value):
+                event = self.limits(0.1)
+                event["rate_limit_info"]["isUsingOverage"] = value
+                result, _ = self.reading(event)
+                self.assertEqual(result.status, "reserve-low", result)
+        event = self.limits(0.1)
+        event["rate_limit_info"]["isUsingOverage"] = False
+        self.assertEqual(self.reading(event)[0].status, "eligible")
+
+    def test_the_latest_reading_wins(self):
+        result, _ = self.reading(self.limits(0.1), self.limits(0.97))
+        self.assertEqual(result.status, "reserve-low", result)
+
+    def test_a_hung_probe_is_killed_with_its_whole_group(self):
+        from xcheck import claude_token
+        fake = pathlib.Path(__file__).resolve().parent / "fake" / "harness"
+        with tempfile.TemporaryDirectory() as tmp:
+            bin_dir = pathlib.Path(tmp) / "bin"
+            bin_dir.mkdir()
+            (bin_dir / "claude").symlink_to(fake)
+            pids = pathlib.Path(tmp) / "pids"
+            with patch.object(claude_token, "read", return_value=self.TOKEN), \
+                    patch.object(capacity, "CLAUDE_PROBE_TIMEOUT", 1.5), \
+                    patch.object(capacity.shutil, "which", return_value=str(bin_dir / "claude")), \
+                    patch.dict("os.environ", {"FAKE_MODE": "probe-hang", "FAKE_PROBE_PIDS": str(pids)}):
+                result = capacity.read(adapters.Lane("claude", "claude-opus-5-5", "high"))
+            self.assertEqual(result.status, "capacity-unknown", result)
+            for pid in map(int, pids.read_text().split()):
+                time.sleep(0.2)
+                with self.assertRaises(ProcessLookupError):
+                    os.kill(pid, 0)
+
+    def test_probe_without_rate_limit_event_fails_closed(self):
+        result, _ = self.reading({"type": "result", "is_error": True, "result": "Overloaded"}, returncode=1)
+        self.assertEqual(result.status, "capacity-unknown", result)
 
 
 class Discovery(unittest.TestCase):

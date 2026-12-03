@@ -90,6 +90,13 @@ if kind == "devin" and argv == ["models", "list", "--format", "json"]:
     sys.exit(0)
 
 
+# The Keychain lookup for xcheck's long-lived Claude token
+# (FAKE_CLAUDE_TOKEN=present|absent|locked); `-w` prints the token.
+if kind == "security" and "xcheck-claude-oauth-token" in argv:
+    state = os.environ.get("FAKE_CLAUDE_TOKEN", "present")
+    if "-w" in argv and state == "present":
+        print("sk-ant-oat01-" + "fake-xcheck-token-" + "0" * 18)  # split: no literal token shape
+    sys.exit({"present": 0, "absent": 44, "locked": 36}[state])
 # The Keychain lookup for the Antigravity ACP login (FAKE_AGY_LOGIN=absent|locked|empty);
 # `-w` prints the stored token blob.
 if kind == "security":
@@ -149,7 +156,8 @@ if kind == "claude" and argv[:2] == ["auth", "status"]:
     else:
         print(json.dumps({
             "loggedIn": True,
-            "authMethod": "oauth_token" if os.environ.get("ANTHROPIC_AUTH_TOKEN") else "claude.ai",
+            "authMethod": "ANTHROPIC_AUTH_TOKEN" if os.environ.get("ANTHROPIC_AUTH_TOKEN")
+                          else "oauth_token" if os.environ.get("CLAUDE_CODE_OAUTH_TOKEN") else "claude.ai",
             "apiProvider": "bedrock" if os.environ.get("CLAUDE_CODE_USE_BEDROCK")
                           else "vertex" if os.environ.get("CLAUDE_CODE_USE_VERTEX")
                           else "api" if os.environ.get("ANTHROPIC_BASE_URL") else "firstParty",
@@ -664,6 +672,25 @@ def native_turn(stream, server, work):
 
 if kind == "codex" and "exec" in argv:
     native_turn(CodexStream(), "codex", Path(argv[argv.index("--cd") + 1]))
+# The Claude meter's probe turn (no workspace): its rate_limit_event carries
+# the unified windows, FAKE_CAPACITY=eligible|reserve-low as for the other meters.
+if kind == "claude" and "-p" in argv and "--add-dir" not in argv:
+    if mode == "probe-hang":  # a probe and a grandchild that never finish
+        child = os.fork()
+        if child == 0:
+            time.sleep(60)
+            os._exit(0)
+        Path(os.environ["FAKE_PROBE_PIDS"]).write_text(f"{os.getpid()} {child}")
+        time.sleep(60)
+    if not os.environ.get("CLAUDE_CODE_OAUTH_TOKEN"):
+        emit({"type": "result", "subtype": "success", "is_error": True, "result": "Not logged in · Please run /login"})
+        sys.exit(1)
+    fraction = {"eligible": 0.4, "reserve-low": 0.95}[os.environ.get("FAKE_CAPACITY", "eligible")]
+    emit({"type": "rate_limit_event", "rate_limit_info": {"status": "allowed", "unifiedWindows": {
+        "five_hour": {"utilization": fraction, "status": "allowed"},
+        "seven_day": {"utilization": 0.1, "status": "allowed"}}}})
+    emit({"type": "result", "subtype": "success", "is_error": False, "result": "OK"})
+    sys.exit(0)
 if kind == "claude" and "-p" in argv:
     native_turn(ClaudeStream(), "claude", Path(argv[argv.index("--add-dir") + 1]))
 

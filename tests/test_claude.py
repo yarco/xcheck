@@ -11,20 +11,21 @@ from pathlib import Path
 from unittest.mock import patch
 
 import test_xcheck as support
-from xcheck import adapters, lane, pools
+from xcheck import adapters, claude_token, lane, pools
 
 PEER = adapters.Lane("claude", "claude-opus-5-5", "high")
 
 
 class Admission(unittest.TestCase):
     def problem(self, auth=None, code=0, flags=adapters.CLAUDE_NATIVE_FLAGS):
-        auth = auth if auth is not None else {"loggedIn": True, "authMethod": "claude.ai",
+        auth = auth if auth is not None else {"loggedIn": True, "authMethod": "oauth_token",
                                               "apiProvider": "firstParty"}
 
         def fake_run(argv, **kw):
             out = " ".join(flags) if argv[1:] == ["--help"] else json.dumps(auth)
             return subprocess.CompletedProcess(argv, code, out, "")
         with patch.object(adapters.shutil, "which", side_effect=lambda n: f"/fixture/{n}"), \
+                patch.object(claude_token, "read", return_value="sk-ant-oat01-" + "fixture-" + "0" * 28), \
                 patch.object(adapters.subprocess, "run", side_effect=fake_run):
             return adapters.claude_problem()
 
@@ -33,12 +34,37 @@ class Admission(unittest.TestCase):
 
     def test_the_auth_probe_requires_the_subscription_source(self):
         for auth in ({"loggedIn": False}, ["not", "a", "dict"],
-                     {"loggedIn": True, "authMethod": "oauth_token", "apiProvider": "firstParty"},
-                     {"loggedIn": True, "authMethod": "claude.ai", "apiProvider": "bedrock"},
-                     {"loggedIn": True, "authMethod": "claude.ai", "apiProvider": "api"}):
+                     # the interactive login is never the lane's credential
+                     {"loggedIn": True, "authMethod": "claude.ai", "apiProvider": "firstParty"},
+                     {"loggedIn": True, "authMethod": "oauth_token", "apiProvider": "bedrock"},
+                     {"loggedIn": True, "authMethod": "oauth_token", "apiProvider": "api"}):
             with self.subTest(auth=auth):
                 self.assertIn("auth-required", self.problem(auth=auth))
         self.assertIn("auth-required", self.problem(code=1))
+
+    def test_a_missing_xcheck_token_names_its_setup_and_never_prompts(self):
+        with patch.dict(os.environ, {"FAKE_CLAUDE_TOKEN": "absent"}):
+            problem = adapters.claude_problem()
+        self.assertTrue(problem.startswith("auth-required"), problem)
+        self.assertIn("claude setup-token", problem)
+        with patch.dict(os.environ, {"FAKE_CLAUDE_TOKEN": "locked"}):
+            self.assertIn("startup-unavailable", adapters.claude_problem())
+
+    def test_a_malformed_token_item_is_auth_required(self):
+        for stored in ("sk-ant-oat01-short", "sk-ant-oat01-" + "x" * 40 + " " + "y" * 10, "sk-ant-api03-" + "x" * 60, ""):
+            with self.subTest(stored=stored[:16]), \
+                    patch.object(claude_token.subprocess, "run",
+                                 return_value=subprocess.CompletedProcess([], 0, stored + "\n", "")), \
+                    self.assertRaises(claude_token.Missing):
+                claude_token.read()
+
+    def test_the_lane_carries_only_xchecks_token(self):
+        spec = adapters.launch(PEER, Path("/w"), Path("/m"), Path("/tmp/harness.log"), True)
+        with patch.dict(os.environ, {"CLAUDE_CODE_OAUTH_TOKEN": "orchestrator"}):
+            env = lane.lane_env(spec, Path("/tmp"))
+        self.assertEqual(env["CLAUDE_CODE_OAUTH_TOKEN"], "sk-ant-oat01-" + "fake-xcheck-token-" + "0" * 18)
+        with patch.dict(os.environ, {"FAKE_CLAUDE_TOKEN": "absent"}), self.assertRaises(adapters.Unavailable):
+            adapters.launch(PEER, Path("/w"), Path("/m"), Path("/tmp/harness.log"), True)
 
     def test_a_cli_that_dropped_a_native_limit_flag_fails_closed(self):
         for dropped in adapters.CLAUDE_NATIVE_FLAGS:
@@ -79,6 +105,33 @@ class Lanes(unittest.TestCase):
         held = pools.acquire(self.root, "claude", "next", time.monotonic() + 1)
         self.assertIsNotNone(held)
         held.release()
+
+    def run_with_capacity(self, **env):
+        out = self.xcheck("run", "--base", str(self.base), "--orch", "other", "--lanes",
+                          "claude:claude-opus-5-5:high", "--mode", "headless", env_extra=env)
+        self.assertEqual(out.returncode, 0, out.stdout + out.stderr)
+        return json.loads((self.base / "lanes" / PEER.name / "exit.json").read_text())
+
+    def test_an_eligible_native_probe_admits_the_lane(self):
+        row = self.run_with_capacity(FAKE_CAPACITY="eligible")
+        self.assertEqual(row["status"], "done", row)
+        reading = json.loads((self.base / "lanes" / PEER.name / "capacity.json").read_text())
+        self.assertEqual(reading["status"], "eligible", reading)
+        self.assertIn("five_hour 60% left", reading["note"])
+
+    def test_a_low_probe_reading_skips_without_spend(self):
+        row = self.run_with_capacity(FAKE_CAPACITY="reserve-low")
+        self.assertEqual(row["status"], "skipped", row)
+        self.assertIn("reserve-low", row["reason"])
+        self.assertEqual(json.loads((self.base / "lanes" / PEER.name / "capacity.json").read_text())["status"],
+                         "reserve-low")
+        self.assertFalse((self.base / "lanes" / PEER.name / "stream.jsonl").exists())
+
+    def test_a_missing_token_skips_with_its_setup_and_never_prompts(self):
+        row = self.run_with_capacity(FAKE_CLAUDE_TOKEN="absent")
+        self.assertEqual(row["status"], "skipped", row)
+        self.assertIn("claude setup-token", row["reason"])
+        self.assertFalse((self.base / "lanes" / PEER.name / "stream.jsonl").exists())
 
     def test_a_missing_login_is_skipped_without_a_spender(self):
         out = self.xcheck("run", "--base", str(self.base), "--orch", "other", "--lanes",

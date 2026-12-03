@@ -21,9 +21,7 @@ Herdr changes where the runner executes, not this ownership chain. The runner
 holds the lane life lock, one concurrency permit and aggregate pool custody.
 Its harness inherits both custody descriptors; `xcheck hold` rejoins that exact
 lane's permit across acpx's stdio-only child boundary. The process group is
-settled before the runner releases its permit. An independently
-owned authentication watcher retains its own locks and parent-EOF lease because
-native sign-in must also stop when the runner dies.
+settled before the runner releases its permit.
 
 | Module | Responsibility | Must not decide |
 |---|---|---|
@@ -33,7 +31,7 @@ native sign-in must also stop when the runner dies.
 | `acp_probe.py` | Bounded raw-stdio JSON-RPC probe and process-group teardown shared by ACP admission checks | Vendor semantics or lane execution |
 | `grok.py`, `agy.py`, `devin.py`, `vibe.py` | Vendor-specific, inference-free admission observations, lane homes and pure native error parsers | Generic lane termination |
 | `models.py` | Provider-owned price/access observations and client metadata | Reviewer quality or stale-price authorization |
-| `capacity.py`, `claude_auth.py` | Quota admission and owned pre-inference authentication | Retrying a reviewer turn |
+| `capacity.py`, `claude_token.py` | Quota admission; xcheck's own long-lived Claude credential | Retrying a reviewer turn, refreshing or prompting for a login |
 | `lane.py` | Stage after pool admission, own child, read stream, enforce requested cancellation policy | Pane text as completion |
 | `settlement.py` | Outcome precedence and the single terminal publication implementation | Killing processes or changing native evidence |
 | `run.py` | Snapshot, place, supervise, recover, cancel; publish summary | Native protocol interpretation |
@@ -128,7 +126,7 @@ into failure unless the operator requested a cancellation limit.
 | Queued lanes must see the launched packet | Launch snapshot; run/lane-owned staging | `test_final_repairs.py` queued snapshot regression | Another immutable shared input contract |
 | Misnamed staging folders (e.g. `sources/`) or broken `PACKET.md` paths must not silently drop evidence | Fail-closed `validate.preflight` on `BASE` and `.packet`: refuses unexpected siblings outside `PACKET.md`/`PROMPT.md`/`evidence/` (excluding pre-launch `supervisor.log`), validates `Proof target` inside the snapshot, and checks non-fenced `PACKET.md` relative references against the snapshot | `test_packet_preflight.py`, `test_xcheck.py` `Preflight` | Only if packet snapshotting ceases to filter top-level entries or paths are machine-generated |
 | Model/harness labels bias premise adjudication against smaller or free models, while permanent anonymization loses provenance and correlation | Default multi-lane two-phase delivery (`blind.py`): `0600` `BASE/.blind-key.json` (outside `run.json`), lane-local `answer.md`/`draft.md`, all-settled atomic `BASE/blind/` bundle with uniform mtimes and pure `validate.check` notes, named immediate alerts for non-answering lanes only, and read-only `xcheck status --reveal [--adjudication]` preserving single-supervisor `STATUS` ownership | `test_blind.py`, `examples/offline_demo.py` | Only if OS-isolated judging sessions replace cooperative single-UID runs |
-| Authentication recovery must survive caller death safely | Owned watchdog, pool/auth locks, EOF lease | `test_claude_auth.py` | Native ownership provides the same guarantee |
+| An unattended Claude lane must never wait on an expiring interactive login | xcheck's one-year `claude setup-token` token passed only to the lane and its native meter probe; no refresh or attended login path | `test_claude.py` admission and capacity runs, `test_models.py` `ClaudeMeter` | Claude Code offers a non-interactive subscription credential with a zero-inference quota read |
 | Unknown inventory/price is not absence or free access | Explicit provider observations and admission checks | `test_models.py`, `test_agy_acp.py`, `test_cline.py`, `test_vibe_acp.py` | A provider-owned replacement with the same distinctions |
 | An Agy effort must not silently fall back to another level | `agy.admission` (shared by admission and doctor): catalog read for bare selectors, strict effort read for named levels; server refusal before the prompt | `test_agy_acp.py` parser, admission, effort and launch tests; `test_runner_issues.py` doctor effort check | ACP `session/options` reports per-model levels without a session, in acpx and the server |
 | Codex re-probes MCP OAuth discovery on each read, so an unchanged keyless server can read `unknown` | The first read decides the selection; the proof read checks overrides, kept transports and credential statuses; a dropped `unknown` server is a lane diagnostic | `test_codex.py` probe-flip, unknown-first-read and proof-read refusal tests | Codex reports credential state separately from discovery reachability |

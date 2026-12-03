@@ -46,7 +46,7 @@ def check() -> int:
           "ok   grok: --sandbox off startup and resolved-toolset contract (zero inference)")
     bad += bool(problem)
     for kind, ok in (("codex", "Codex CLI present"),
-                     ("claude", "native limit flags and a first-party subscription login present")):
+                     ("claude", "native limit flags and xcheck's long-lived Claude token present")):
         problem = adapters.unavailable(adapters.Lane(kind, ""))
         print(f"FAIL {kind}: {problem}" if problem else f"ok   {kind}: {ok}")
         bad += bool(problem)

@@ -1,9 +1,9 @@
 """May this lane spend from its quota pool now?
 
-Each pool has one free meter that runs no inference:
+Each pool has one meter; only Claude's runs inference (a ~0.5k-token turn):
 
   codex   `codex app-server` JSON-RPC `account/rateLimits/read`  (5 h and weekly windows)
-  claude  Anthropic OAuth usage endpoint, token from the login keychain
+  claude  one minimal native `claude -p` turn; its rate_limit_event (the only meter that spends)
   grok    credits meter: CLI billing view, else GetGrokCreditsConfig as /usage reads it
   agy     `agy -p /usage --output-format json` (a client-side command: zero turns)
   opencode opt-in (no protocol meter)
@@ -30,10 +30,10 @@ import shutil
 import signal
 import struct
 import subprocess
+import tempfile
 import time
 import urllib.error
 import urllib.request
-from email.utils import parsedate_to_datetime
 from dataclasses import dataclass
 from pathlib import Path
 
@@ -42,13 +42,13 @@ from .types import Lane
 RESERVE = 10.0
 TIMEOUT = 20.0     # per network call or local command
 AGY_TIMEOUT = 90.0  # `agy -p /usage` may have to start Agy's language server first
-CLAUDE_LOGIN = "env -u ANTHROPIC_API_KEY claude auth login --claudeai"
-# A locked keychain (security exit 36, e.g. over SSH) hides the Claude token.
-# The operator can pass a fresh reading from Claude Code's /usage instead.
-CLAUDE_MANUAL = ("XCHECK_CLAUDE_REMAINING", "XCHECK_CLAUDE_REMAINING_AT")
-CLAUDE_MANUAL_AGE = 300
-CLAUDE_THROTTLE_WAIT = 30.0  # total seconds 429s may delay one reading before it fails closed
-CLAUDE_EXPIRY_MARGIN = 60.0  # probe budget plus modest clock skew; never spend on near-expiry auth
+CLAUDE_PROBE_TIMEOUT = 60.0  # one minimal native turn, startup included
+CLAUDE_PROBE_PROMPT = "Reply with exactly: OK"  # replaces Claude Code's system prompt: ~0.5k input tokens
+# Only a refused credential is auth-required; any other probe error is
+# capacity-unknown. Observed: "Failed to authenticate. API Error: 401 OAuth
+# access token is invalid." and "Not logged in · Please run /login".
+CLAUDE_AUTH_FAILURE = re.compile(r"\b401\b|failed to authenticate|authentication_error|not logged in"
+                                 r"|invalid bearer|token (?:has )?(?:expired|been revoked|is invalid)", re.I)
 # `-p /usage` is a client-side command only from this release on; an older CLI
 # would send it to a model as a prompt.
 AGY_USAGE_SINCE = (1, 1, 11)
@@ -162,93 +162,83 @@ def _rpc(argv: list[str], messages: list[dict], want: int) -> dict:
 
 
 def _claude(lane: Lane) -> dict[str, float]:
-    manual = _claude_manual()
-    if manual is not None:
-        return manual
-    p = subprocess.run(["security", "find-generic-password", "-w", "-s", "Claude Code-credentials"],
-                       capture_output=True, text=True, timeout=TIMEOUT)
-    if p.returncode == 44:  # errSecItemNotFound
-        raise LoginRequired(f"no Claude login in the keychain: run {CLAUDE_LOGIN}")
-    if p.returncode != 0:
-        raise OSError(f"keychain unreadable (security exit {p.returncode}; 36 = locked: run "
-                      f"an interactive login Keychain unlock, or set {CLAUDE_MANUAL[0]} and {CLAUDE_MANUAL[1]})")
-    credentials = json.loads(p.stdout)["claudeAiOauth"]
-    expires = credentials.get("expiresAt")
-    if "expiresAt" in credentials:
-        if isinstance(expires, bool) or not isinstance(expires, (int, float)) or not math.isfinite(expires) or expires <= 0:
-            raise ValueError("Claude credential expiry is invalid")
-        if expires <= (time.time() + CLAUDE_EXPIRY_MARGIN) * 1000:
-            raise LoginRequired(f"Claude OAuth token expired or expires within {CLAUDE_EXPIRY_MARGIN:g}s: "
-                                f"open claude to refresh it, or run {CLAUDE_LOGIN}")
-    token = credentials["accessToken"]
-    # 429 is a throttle shared by every reader of this endpoint (CodexBar polls it too).
-    waited, attempt = 0.0, 0
-    deadline = time.monotonic() + CLAUDE_THROTTLE_WAIT
-    while True:
-        remaining = min(CLAUDE_THROTTLE_WAIT - waited, deadline - time.monotonic())
-        if remaining <= 0:
-            raise TimeoutError("Claude usage endpoint throttle budget exhausted; recheck xcheck capacity")
-        try:
-            payload = _get("https://api.anthropic.com/api/oauth/usage",
-                           {"Authorization": f"Bearer {token}", "anthropic-beta": "oauth-2025-04-20"},
-                           f"Claude login expired: run {CLAUDE_LOGIN}", timeout=min(TIMEOUT, remaining))
-            break
-        except urllib.error.HTTPError as e:
-            if e.code != 429:
-                raise
-            pause = throttle_pause(e.headers.get("Retry-After") if e.headers else None, attempt)
-            e.close()
-            if attempt >= 4 or pause > min(remaining, deadline - time.monotonic()):
-                raise TimeoutError(f"Claude usage endpoint throttled (HTTP 429); retry in {pause:.0f}s; "
-                                   "recheck xcheck capacity before a fresh run") from None
-            time.sleep(pause)
-            waited, attempt = waited + pause, attempt + 1
-    bucket = next((b for b in ("opus", "sonnet") if b in lane.model), None)
-    return claude_windows(payload, bucket)
-
-
-def throttle_pause(retry_after: str | None, attempt: int) -> float:
-    """A positive finite Retry-After (seconds or HTTP date), else 2, 4, 8, … s.
-    Zero/negative/nonfinite values must not create a tight, unbounded loop."""
+    """One minimal native turn on the lane's model with xcheck's long-lived
+    token; Claude Code's own `rate_limit_event` reports every window that
+    model draws on. No Keychain parsing, HTTP meter, refresh or login."""
+    from . import claude_token
+    from .environment import lane_env
+    from .types import Launch
     try:
-        delay = float(retry_after)
-    except (TypeError, ValueError):
+        additions = claude_token.env()
+    except claude_token.Missing as error:
+        raise LoginRequired(str(error)) from None
+    argv = [shutil.which("claude") or "claude", "-p", "--restricted", "--strict-mcp-config",
+            "--mcp-config", '{"mcpServers":{}}', "--tools", "", "--permission-mode", "dontAsk",
+            "--permission-prompts", "none", "--no-session-persistence", "--model", lane.model,
+            "--effort", "low", "--system-prompt", CLAUDE_PROBE_PROMPT,
+            "--output-format", "stream-json", "--verbose"]
+    with tempfile.TemporaryDirectory(prefix="xcheck-claude-meter-") as tmp:
+        stdout, code = _probe(argv, Path(tmp), lane_env(Launch([], None, env_set=additions), Path(tmp)))
+    info, error = None, ""
+    for line in stdout.splitlines():
         try:
-            delay = parsedate_to_datetime(retry_after).timestamp() - time.time()
-        except (TypeError, ValueError, OverflowError, AttributeError):
-            delay = 0
-    return delay if math.isfinite(delay) and delay > 0 else 2.0 * 2 ** attempt
+            event = json.loads(line)
+        except ValueError:
+            continue
+        if not isinstance(event, dict):
+            continue
+        if event.get("type") == "rate_limit_event":
+            info = event.get("rate_limit_info")  # the latest reading wins
+        elif event.get("type") == "result" and event.get("is_error"):
+            error = " ".join(str(event.get("result", "")).split())[:160]
+    if info is not None:
+        return claude_windows(info)
+    if CLAUDE_AUTH_FAILURE.search(error):
+        raise LoginRequired(f"Claude refused xcheck's token ({error}): {claude_token.SETUP}")
+    raise ValueError(f"Claude probe reported no rate_limit_event (exit {code}{'; ' + error if error else ''})")
 
 
-def claude_windows(payload: dict, bucket: str | None) -> dict[str, float]:
-    """`limits[]` is the current meter (session, weekly_all, and weekly_scoped
-    per-model caps, `percent` used); the flat keys are read only without it.
-    A scoped cap attributed to the other model family is left out; one that
-    cannot be attributed counts (fail closed)."""
-    limits = payload.get("limits")
-    if "limits" in payload:
-        if not isinstance(limits, list):
-            raise ValueError(f"claude usage limits malformed (not a list): {limits!r}")
-        windows = {}
-        for i, cap in enumerate(limits):
-            scope = json.dumps(cap.get("scope")).lower()
-            if any(f in scope for f in ("opus", "sonnet") if f != bucket) and not (bucket and bucket in scope):
-                continue
-            windows[f"{cap.get('kind')} {i}"] = 100.0 - float(cap["percent"])
-        return windows
-    names = ["five_hour", "seven_day"] + ([f"seven_day_{bucket}"] if bucket else [])
-    return {n: 100.0 - float(payload[n]["utilization"]) for n in names if isinstance(payload.get(n), dict)}
+def _probe(argv: list[str], cwd: Path, env: dict[str, str]) -> tuple[str, int]:
+    """Run the probe in its own process group; any exit path (timeout, a lane
+    stop signal) kills the whole group, never leaving a turn behind."""
+    p = subprocess.Popen(argv, cwd=cwd, env=env, stdin=subprocess.PIPE, stdout=subprocess.PIPE,
+                         stderr=subprocess.DEVNULL, text=True, start_new_session=True)
+    try:
+        stdout, _ = p.communicate("OK?", timeout=CLAUDE_PROBE_TIMEOUT)
+        return stdout, p.returncode
+    finally:
+        try:
+            os.killpg(p.pid, signal.SIGKILL)
+        except (ProcessLookupError, PermissionError):
+            pass
+        p.wait()
 
 
-def _claude_manual() -> dict[str, float] | None:
-    remaining, at = (os.environ.get(k, "").strip() for k in CLAUDE_MANUAL)
-    if not remaining and not at:
-        return None
-    from datetime import datetime, timezone
-    age = (datetime.now(timezone.utc) - datetime.fromisoformat(at.replace("Z", "+00:00"))).total_seconds()
-    if not -60 <= age <= CLAUDE_MANUAL_AGE:
-        raise ValueError(f"manual Claude reading is {age:.0f}s old (limit {CLAUDE_MANUAL_AGE}s)")
-    return {"manual /usage": float(remaining)}
+def claude_windows(info: dict) -> dict[str, float]:
+    """`rate_limit_info`: each `unifiedWindows` utilization is the used
+    fraction and a rejected window has nothing left. A rejected top-level
+    status (a limit not listed as a window) and paid overage already in use
+    both leave nothing: a review must never spend past the subscription.
+    Any malformed field fails closed."""
+    windows = info.get("unifiedWindows") if isinstance(info, dict) else None
+    if not isinstance(windows, dict) or not windows:
+        raise ValueError(f"Claude rate_limit_event has no unifiedWindows: {info!r}"[:200])
+    left = {}
+    for name, window in windows.items():
+        if not isinstance(window, dict):
+            raise ValueError(f"Claude window {name} malformed")
+        used = window.get("utilization")
+        if window.get("status") == "rejected":
+            left[name] = 0.0
+        elif isinstance(used, bool) or not isinstance(used, (int, float)):
+            raise ValueError(f"Claude window {name} has no utilization")
+        else:
+            left[name] = round(100.0 * (1.0 - float(used)), 4)
+    if info.get("status") == "rejected":
+        left[f"{info.get('rateLimitType') or 'limit'} rejected"] = 0.0
+    if info.get("isUsingOverage") is not False and "isUsingOverage" in info:
+        left["paid overage in use"] = 0.0
+    return left
 
 
 # ------------------------------------------------------------------ grok
