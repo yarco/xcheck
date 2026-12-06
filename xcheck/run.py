@@ -26,13 +26,27 @@ POLL = 0.2  # seconds between local file/lock checks; no model is involved
 ADMIT_WAIT = 5.0  # bounded launch-time window to surface fast default-roster admission failures
 REVIEW_ALERT_AFTER = 3600  # owner-requested diagnostic warning, never a termination limit
 
-DELIVER = (
-    "Print your complete answer as your final message after all tools; the harness saves it. "
+_DELIVER_ENDING = (
     "Keep the final PROOF and completion marker on two separate plain lines, "
     "with no Markdown fences, headings or commentary between or after them. "
     "Copy the proof target's last non-empty line exactly, including any leading punctuation. "
     "The ending is:\nPROOF: <the exact last non-empty line of the proof target>\nRESULT_COMPLETE\n"
     "If you cannot do the task, use RESULT_INVALID instead, as PROMPT.md specifies."
+)
+
+DELIVER = (
+    "Print your complete answer as your final message after all tools; the harness saves it. "
+    + _DELIVER_ENDING
+)
+
+VIKTOR_DELIVER = (
+    "Deliver your entire review verbatim in the markdown body of your Viktor final response / "
+    "result-submission tool call — that call ends the run immediately and is the only output "
+    "the harness receives (there is no subsequent assistant message after it). Even if "
+    "PROMPT.md says 'final assistant message after all tools', put the complete review "
+    "directly in that final markdown response, never a stub or pointer such as 'See final "
+    "message', and never only in a downloadable artifact file. "
+    + _DELIVER_ENDING
 )
 
 MESSAGE = (
@@ -84,6 +98,7 @@ def start(base: Path, lanes: list[adapters.Lane], mode: str, orch: str, web: boo
     if (base / ".launched").exists():
         raise RunError(f"{base} was already launched; use `xcheck wait` or a fresh BASE")
     validate.preflight(base)
+    _emit_neutrality_warnings(base / "PACKET.md")
     names = [l.name for l in lanes]
     if len(set(names)) != len(names):
         raise RunError(f"duplicate lanes: {names}")
@@ -94,7 +109,7 @@ def start(base: Path, lanes: list[adapters.Lane], mode: str, orch: str, web: boo
     except ValueError as e:
         raise RunError(str(e)) from None
 
-    ctx, refusal = herdr.resolve_caller() if mode in ("auto", "herdr") else (None, "")
+    ctx, refusal = herdr.resolve_caller(len(lanes)) if mode in ("auto", "herdr") else (None, "")
     if mode == "herdr" and ctx is None:
         raise RunError(f"Herdr placement unavailable: {refusal}")
     if orch == "grok" and ctx is None:
@@ -180,8 +195,13 @@ def start(base: Path, lanes: list[adapters.Lane], mode: str, orch: str, web: boo
             run.panes[lane] = pane
             run.save()
         try:
-            herdr.place(ctx, list(run.lanes), str(base),
-                        lambda n: herdr.shell_command(_runner_argv(base, n)), created)
+            placement_warnings = herdr.place(
+                ctx, list(run.lanes), str(base),
+                lambda n: herdr.write_lane_launcher(run.lane_dir(n), _runner_argv(base, n), lane=run.lane(n)),
+                created,
+            ) or []
+            for warn in placement_warnings:
+                print(f"xcheck: herdr warning: {warn}", flush=True)
         except herdr.HerdrError as e:
             settle_placement_failure(run, e)
         for name in run.lanes:
@@ -192,15 +212,34 @@ def start(base: Path, lanes: list[adapters.Lane], mode: str, orch: str, web: boo
 
 
 def settle_placement_failure(run, exc: herdr.HerdrError) -> None:
-    """A lane whose pane exists but whose runner was definitely never
-    submitted has no runner to write its exit.json; settle it here. An
-    uncertain `pane run` outcome stays pending — the pane id stays recorded
-    in run.panes for diagnosis either way."""
+    """Settle lanes whose panes exist but whose runner was definitely never submitted.
+
+    Closes strictly unlaunched orphan panes (guarded by `close_unlaunched_orphan`,
+    which requires an unlocked life lock and no `launched.json`/`exit.json`) and
+    records `exit.json` as failed. An uncertain `pane run` outcome stays pending
+    and is never closed — the pane id stays recorded in `run.panes` for diagnosis.
+    """
     print(f"herdr placement failed: {exc}", flush=True)
-    if isinstance(exc, herdr.HerdrPlacementError) and exc.launched is False:
-        with hold_life(run.lane_dir(exc.lane) / "alive"):
-            _write_exit(run, exc.lane, "failed",
-                        f"Herdr placement failed before this lane started: {exc}")
+    if isinstance(exc, herdr.HerdrPlacementError):
+        for warn in getattr(exc, "warnings", ()):
+            print(f"xcheck: herdr warning: {warn}", flush=True)
+        unlaunched: list[str] = []
+        if exc.launched is False and exc.lane not in unlaunched:
+            unlaunched.append(exc.lane)
+        for lane_name in getattr(exc, "unlaunched_lanes", ()):
+            if lane_name not in unlaunched:
+                unlaunched.append(lane_name)
+        herdr_ctx = getattr(run, "herdr", None) or {}
+        panes = getattr(run, "panes", None) or {}
+        for lane_name in unlaunched:
+            lane_dir = run.lane_dir(lane_name)
+            pane = panes.get(lane_name)
+            if pane:
+                herdr.close_unlaunched_orphan(pane, lane_dir, herdr_ctx)
+            with hold_life(lane_dir / "alive"):
+                if not (lane_dir / "exit.json").exists():
+                    _write_exit(run, lane_name, "failed",
+                                f"Herdr placement failed before this lane started: {exc}")
 
 
 VIKTOR_MESSAGE = (
@@ -210,12 +249,13 @@ VIKTOR_MESSAGE = (
     "of the owner's staged files below (PACKET.md, PROMPT.md, and every file under "
     "evidence/) with exact relative paths preserved. Read PACKET.md for the task, "
     "then PROMPT.md for the answer schema; where they disagree about output format, "
-    "PROMPT.md decides. Work strictly from the embedded files below; you may use "
-    "your local sandbox (e.g., Python/shell) for disposable analysis of these files, "
-    "but do NOT perform any external actions, send messages/emails, post to Slack/"
-    "Teams/Discord, update external records, or call workspace integrations. "
-    "Put your complete review directly in your final markdown response — do not "
-    "deliver it only inside a downloadable artifact file. {deliver}{web} "
+    "PROMPT.md decides (except the Viktor delivery rule below, which always governs "
+    "how your answer is returned). Work strictly from the embedded files below; you "
+    "may use your local sandbox (e.g., Python/shell) for disposable analysis of "
+    "these files, but do NOT perform any external actions, send external messages/"
+    "emails, post to Slack/Teams/Discord, update external records, or call workspace "
+    "integrations (only return your review in this thread's final response). "
+    "{deliver}{web} "
     "For a code review, use the supplied host validation evidence. Do not repeatedly "
     "rerun the full test suite or repair an execution environment. Run a targeted "
     "check only when needed to decide a concrete finding; if your sandbox or missing "
@@ -228,7 +268,7 @@ VIKTOR_MESSAGE = (
 
 def _message(web: bool, kind: str, *, blind: bool = False) -> str:
     if kind == "viktor":
-        deliver = DELIVER
+        deliver = VIKTOR_DELIVER
         if blind:
             deliver = (
                 "Do not identify which lane you are; do not sign or attribute your answer to "
@@ -355,6 +395,18 @@ def _default_lanes_admitted(run: Run) -> bool:
     return not _unadmitted_default_lanes(run)
 
 
+def _emit_neutrality_warnings(packet_path: Path) -> None:
+    try:
+        text = packet_path.read_text(encoding="utf-8")
+    except OSError:
+        return
+    warnings = validate.lint_packet_neutrality(text)
+    for w in warnings[:5]:
+        print(f"xcheck: preflight neutrality warning: {w}", flush=True)
+    if len(warnings) > 5:
+        print(f"xcheck: preflight neutrality warning: (+{len(warnings) - 5} more)", flush=True)
+
+
 def detach(argv: list[str], base: Path) -> int:
     """Start `run` as a detached supervisor; return once it has launched."""
     base = base.resolve()
@@ -377,6 +429,7 @@ def detach(argv: list[str], base: Path) -> int:
                 sys.stderr.write(f.read().decode(errors="replace"))
             return p.returncode or 2
         if not reused and (base / "run.json").exists():
+            _emit_neutrality_warnings(base / ".packet" / "PACKET.md")
             try:
                 run = Run.load(base)
                 admit_deadline = min(deadline, time.time() + ADMIT_WAIT)

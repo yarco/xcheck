@@ -25,7 +25,7 @@ The real installer publishes a read-only content-addressed snapshot under `~/.lo
 | Cline | Native headless JSON | Native CLI and Cline OAuth login; opt-in, exact free-model admission, no non-inference quota meter |
 | Grok | Native ACP via acpx | Native CLI, stored login, currently admitted CLI version |
 | Agy | Antigravity ACP via acpx | Separately installed server, native Keychain login, `agy` quota meter, macOS Seatbelt |
-| Devin | Native ACP via acpx | Native CLI and existing login. Default SWE-2 Flash Medium requires a current Free listing |
+| Devin | Native ACP via acpx | Native CLI and existing login; opt-in (`--add devin:swe-2-flash-medium`), draws from the account's plan quota, no xcheck quota meter |
 | Vibe | Native `vibe-acp` via acpx | Mistral Vibe (`uv tool install mistral-vibe`) signed in; opt-in; spends the active account's plan usage, no xcheck quota meter. Optional `vibe_account_command` follows an account switcher |
 | OpenCode | Native ACP via acpx | Native CLI and selected provider access; Kilo is keyless; opt-in, no xcheck quota meter. Optional `opencode_accounts` spreads Zen lanes across stores |
 | Viktor | Streamable HTTP MCP (`xcheck viktor-exec`) | Optional remote cloud lane (`viktor:smarter`, `viktor:faster`); Claude Code OAuth Keychain login (`claude mcp login viktor`), zero-credit `list_threads` admission, 100k-char packaged packet limit, no xcheck quota meter |

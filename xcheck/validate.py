@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import json
 import re
 from dataclasses import dataclass
 from pathlib import Path
@@ -489,3 +490,193 @@ def check(text: str, contract: Contract) -> tuple[str, list[str]]:
     elif proof != contract.token:
         problems.append("PROOF does not match the proof target's last line")
     return ("invalid" if problems else "done"), problems
+
+
+_NEUTRALITY_PATTERNS: tuple[tuple[str, re.Pattern[str]], ...] = (
+    ("confirmational framing", re.compile(r"\b(?:please\s+)?confirm\s+that\b", re.IGNORECASE)),
+    ("leading agreement prompt", re.compile(r"\b(?:do\s+you\s+)?agree\s+(?:that|with\s+(?:our|this))\b", re.IGNORECASE)),
+    ("presupposed conclusion", re.compile(
+        r"\b(?:obviously|clearly|undoubtedly|evidently)\s+"
+        r"(?:buggy|broken|wrong|correct|safe|optimal|sound|better|worse|flawed)\b",
+        re.IGNORECASE,
+    )),
+    ("leading proof demand", re.compile(r"\bprove\s+that\b", re.IGNORECASE)),
+    ("self-ratifying framing", re.compile(
+        r"\b(?:our|this)\s+(?:fix|patch|design|solution|change|approach)\s+"
+        r"(?:correctly|properly|safely|cleanly|fully)\s+"
+        r"(?:handles|fixes|solves|prevents|addresses|eliminates)\b",
+        re.IGNORECASE,
+    )),
+    ("confirmational verification", re.compile(
+        r"\bverify\s+that\s+(?:our|this)\s+(?:fix|patch|design|solution|change)\s+"
+        r"(?:is\s+)?(?:correct|safe|sound|complete)\b",
+        re.IGNORECASE,
+    )),
+    ("loaded tag question", re.compile(r"\bisn['’]t\s+it\s+(?:true|clear|obvious|better|safer)\b", re.IGNORECASE)),
+)
+
+
+def lint_packet_neutrality(packet_text: str) -> list[str]:
+    """Return non-blocking warnings for leading/confirmational phrasing in PACKET.md prose.
+
+    Fenced code blocks and inline code spans are stripped before scanning so
+    quoted code, tests, or log snippets do not produce false positives.
+    """
+    warnings: list[str] = []
+    seen: set[tuple[int, str]] = set()
+    # Preserve line numbering while skipping fenced code blocks.
+    fence_char = ""
+    fence_len = 0
+    fence_quote = 0
+    for lineno, line in enumerate(packet_text.splitlines(), start=1):
+        stripped = line
+        quote = 0
+        while True:
+            m = re.match(r"^[ ]{0,3}>[ ]?", stripped)
+            if not m:
+                break
+            quote += 1
+            stripped = stripped[m.end():]
+        if fence_char:
+            if fence_quote and quote < fence_quote:
+                fence_char = ""
+                fence_len = 0
+                fence_quote = 0
+            else:
+                close = re.match(r"^[ ]{0,3}(`{3,}|~{3,})[ \t]*$", stripped)
+                if close and close.group(1)[0] == fence_char and len(close.group(1)) >= fence_len:
+                    fence_char = ""
+                    fence_len = 0
+                    fence_quote = 0
+                continue
+        open_m = re.match(r"^[ ]{0,3}(`{3,}|~{3,})(.*)$", stripped)
+        if open_m:
+            marker, info = open_m.group(1), open_m.group(2)
+            if marker[0] == "~" or "`" not in info:
+                fence_char = marker[0]
+                fence_len = len(marker)
+                fence_quote = quote
+                continue
+        prose = _INLINE_CODE_RE.sub(" ", stripped)
+        for label, pattern in _NEUTRALITY_PATTERNS:
+            hit = pattern.search(prose)
+            if hit:
+                key = (lineno, label)
+                if key not in seen:
+                    seen.add(key)
+                    warnings.append(
+                        f"line {lineno}: {label} ({hit.group(0)!r}); frame as an open, neutral audit question"
+                    )
+    return warnings
+
+
+_SEVERITY_ALIASES = {
+    "critical": "critical",
+    "crit": "critical",
+    "blocker": "critical",
+    "p0": "critical",
+    "high": "high",
+    "severe": "high",
+    "major": "high",
+    "p1": "high",
+    "medium": "medium",
+    "med": "medium",
+    "moderate": "medium",
+    "p2": "medium",
+    "low": "low",
+    "minor": "low",
+    "p3": "low",
+    "info": "info",
+    "informational": "info",
+    "nit": "info",
+    "note": "info",
+}
+
+
+def _normalize_severity(raw) -> str:
+    if not isinstance(raw, str):
+        return "unknown"
+    return _SEVERITY_ALIASES.get(raw.strip().lower(), "unknown")
+
+
+def _normalize_finding(item: dict) -> dict | None:
+    if not isinstance(item, dict):
+        return None
+    claim = item.get("claim")
+    if not isinstance(claim, str) or not claim.strip():
+        return None
+    return {
+        "id": str(item.get("id") or "").strip(),
+        "severity": _normalize_severity(item.get("severity")),
+        "location": str(item.get("location") or "").strip(),
+        "claim": claim.strip(),
+        "evidence": str(item.get("evidence") or "").strip(),
+    }
+
+
+def extract_findings(text: str) -> list[dict]:
+    """Extract optional structured findings from fenced `xcheck-findings` blocks.
+
+    Supports both JSON arrays/objects and JSONL lines inside ```` ```xcheck-findings ````
+    or ```` ```xcheck-findings-jsonl ```` fences. Malformed entries are ignored
+    gracefully so prose-only or partially formatted answers never fail.
+    """
+    blocks: list[str] = []
+    fence_char = ""
+    fence_len = 0
+    capture = False
+    buf: list[str] = []
+    for line in text.splitlines():
+        if fence_char:
+            close = re.match(r"^[ ]{0,3}(`{3,}|~{3,})[ \t]*$", line)
+            if close and close.group(1)[0] == fence_char and len(close.group(1)) >= fence_len:
+                if capture and buf:
+                    blocks.append("\n".join(buf))
+                fence_char = ""
+                fence_len = 0
+                capture = False
+                buf = []
+                continue
+            if capture:
+                buf.append(line)
+            continue
+        open_m = re.match(r"^[ ]{0,3}(`{3,}|~{3,})[ \t]*([^\s`]*)(.*)$", line)
+        if open_m:
+            marker, lang, rest = open_m.group(1), open_m.group(2), open_m.group(3)
+            if marker[0] == "~" or "`" not in (lang + rest):
+                fence_char = marker[0]
+                fence_len = len(marker)
+                capture = lang.strip().lower() in ("xcheck-findings", "xcheck-findings-jsonl")
+                buf = []
+    findings: list[dict] = []
+    for block in blocks:
+        raw = block.strip()
+        if not raw:
+            continue
+        parsed_items: list[dict] = []
+        try:
+            obj = json.loads(raw)
+        except ValueError:
+            for raw_line in raw.splitlines():
+                s = raw_line.strip()
+                if not s:
+                    continue
+                try:
+                    entry = json.loads(s)
+                except ValueError:
+                    continue
+                if isinstance(entry, dict):
+                    parsed_items.append(entry)
+        else:
+            if isinstance(obj, list):
+                parsed_items.extend(x for x in obj if isinstance(x, dict))
+            elif isinstance(obj, dict):
+                if isinstance(obj.get("findings"), list):
+                    parsed_items.extend(x for x in obj["findings"] if isinstance(x, dict))
+                else:
+                    parsed_items.append(obj)
+        for item in parsed_items:
+            norm = _normalize_finding(item)
+            if norm is not None:
+                findings.append(norm)
+    return findings

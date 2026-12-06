@@ -127,6 +127,184 @@ def load_key(base: Path) -> dict | None:
     return data
 
 
+def lane_order_seed(base: Path, lane_name: str) -> str | None:
+    """Deterministic per-run, per-lane seed for evidence permutation in blind runs."""
+    key = load_key(base)
+    if key is None:
+        return None
+    xcheck_id = key.get("xcheck_id")
+    if not isinstance(xcheck_id, str) or not xcheck_id:
+        return None
+    return hashlib.sha256(f"{xcheck_id}\0{lane_name}".encode("utf-8")).hexdigest()
+
+
+_SEVERITY_RANK = {
+    "critical": 5,
+    "high": 4,
+    "medium": 3,
+    "low": 2,
+    "info": 1,
+    "unknown": 0,
+}
+
+
+def _finding_signature(finding: dict) -> str:
+    loc = re.sub(r"\s+", " ", (finding.get("location") or "").strip().lower())
+    claim_tokens = re.findall(r"[a-z0-9_]+", (finding.get("claim") or "").lower())
+    norm_claim = " ".join(claim_tokens)
+    return f"{loc}||{norm_claim}" if loc else norm_claim
+
+
+def summarize_findings(entries: list[tuple[str, str, str]]) -> dict | None:
+    """Aggregate structured findings across reviewers, preserving singletons and measuring diversity.
+
+    `entries` is a sequence of `(reviewer_label, family_label, answer_text)`.
+    Same-family reviewers count as one independent signal. Singletons (reported
+    by exactly one independent family) are explicitly preserved alongside
+    corroborated findings (`>= 2` independent families), and pairwise Jaccard
+    similarity is computed across all finding-emitting families.
+    Returns `None` when no structured findings blocks are present.
+    """
+    agg: dict[str, dict] = {}
+    family_sets: dict[str, set[str]] = {}
+    for reviewer_label, family_label, text in entries:
+        extracted = validate.extract_findings(text)
+        if not extracted:
+            continue
+        fam_keys = family_sets.setdefault(family_label, set())
+        for item in extracted:
+            sig = _finding_signature(item)
+            if not sig:
+                continue
+            fam_keys.add(sig)
+            bucket = agg.get(sig)
+            if bucket is None:
+                bucket = {
+                    "signature": sig,
+                    "severity": item["severity"],
+                    "location": item["location"],
+                    "claim": item["claim"],
+                    "evidence": item["evidence"],
+                    "ids": [item["id"]] if item["id"] else [],
+                    "reviewers": [reviewer_label],
+                    "families": [family_label],
+                }
+                agg[sig] = bucket
+            else:
+                if _SEVERITY_RANK.get(item["severity"], 0) > _SEVERITY_RANK.get(bucket["severity"], 0):
+                    bucket["severity"] = item["severity"]
+                if not bucket["location"] and item["location"]:
+                    bucket["location"] = item["location"]
+                if not bucket["evidence"] and item["evidence"]:
+                    bucket["evidence"] = item["evidence"]
+                if item["id"] and item["id"] not in bucket["ids"]:
+                    bucket["ids"].append(item["id"])
+                if reviewer_label not in bucket["reviewers"]:
+                    bucket["reviewers"].append(reviewer_label)
+                if family_label not in bucket["families"]:
+                    bucket["families"].append(family_label)
+    if not agg:
+        return None
+
+    corroborated: list[dict] = []
+    singletons: list[dict] = []
+    for sig, bucket in agg.items():
+        record = {
+            "severity": bucket["severity"],
+            "location": bucket["location"],
+            "claim": bucket["claim"],
+            "evidence": bucket["evidence"],
+            "ids": bucket["ids"],
+            "reviewers": bucket["reviewers"],
+            "families": bucket["families"],
+            "independent_families": len(bucket["families"]),
+        }
+        if record["independent_families"] >= 2:
+            corroborated.append((sig, record))
+        else:
+            singletons.append((sig, record))
+
+    corroborated.sort(key=lambda pair: (
+        -_SEVERITY_RANK.get(pair[1]["severity"], 0),
+        -pair[1]["independent_families"],
+        pair[0],
+    ))
+    singletons.sort(key=lambda pair: (
+        -_SEVERITY_RANK.get(pair[1]["severity"], 0),
+        pair[0],
+    ))
+
+    active_families = sorted(fam for fam, keys in family_sets.items() if keys)
+    pairwise_jaccard: list[dict] = []
+    for i, fa in enumerate(active_families):
+        sa = family_sets[fa]
+        for fb in active_families[i + 1:]:
+            sb = family_sets[fb]
+            shared = len(sa & sb)
+            union = len(sa | sb)
+            pairwise_jaccard.append({
+                "pair": [fa, fb],
+                "jaccard": round(shared / union, 4) if union else 0.0,
+                "shared": shared,
+                "union": union,
+            })
+    mean_jaccard = (
+        round(sum(p["jaccard"] for p in pairwise_jaccard) / len(pairwise_jaccard), 4)
+        if pairwise_jaccard else None
+    )
+    return {
+        "total_unique_findings": len(corroborated) + len(singletons),
+        "corroborated_count": len(corroborated),
+        "singleton_count": len(singletons),
+        "corroborated": [r for _, r in corroborated],
+        "singletons": [r for _, r in singletons],
+        "pairwise_jaccard": pairwise_jaccard,
+        "mean_jaccard": mean_jaccard,
+    }
+
+
+def _opaque_family_labels(ordered: list[tuple[str, str, str, dict]], groups: dict[str, str]) -> dict[str, str]:
+    """Map each blind id to an opaque family token (`g-*` if shared, `u-*` if unique)."""
+    out: dict[str, str] = {}
+    unique_idx = 0
+    for _, bid, _family, _record in ordered:
+        if bid in groups:
+            out[bid] = groups[bid]
+        else:
+            unique_idx += 1
+            out[bid] = f"u-{unique_idx}"
+    return out
+
+
+def _render_findings_md(summary: dict) -> list[str]:
+    lines = [
+        "",
+        "## Structured findings (singleton-preserving)",
+        "",
+        f"- unique findings: {summary['total_unique_findings']} "
+        f"({summary['corroborated_count']} corroborated across >=2 families; "
+        f"{summary['singleton_count']} singleton(s) preserved for adjudication)",
+    ]
+    if summary.get("mean_jaccard") is not None:
+        lines.append(f"- family diversity: mean pairwise Jaccard {summary['mean_jaccard']:.4f}")
+    if summary.get("corroborated"):
+        lines.append("")
+        lines.append("### Corroborated")
+        for f in summary["corroborated"]:
+            loc = f" (`{f['location']}`)" if f["location"] else ""
+            lines.append(
+                f"- [{f['severity']}] {f['claim']}{loc} — {', '.join(f['reviewers'])} "
+                f"({f['independent_families']} families)"
+            )
+    if summary.get("singletons"):
+        lines.append("")
+        lines.append("### Singletons (preserved)")
+        for f in summary["singletons"]:
+            loc = f" (`{f['location']}`)" if f["location"] else ""
+            lines.append(f"- [{f['severity']}] {f['claim']}{loc} — {', '.join(f['reviewers'])}")
+    return lines
+
+
 def _policy_counts(record: dict) -> tuple[bool, bool]:
     """Return (has_policy_violation, has_mcp_policy_warning) for one exit record."""
     violation = False
@@ -242,6 +420,8 @@ def _render_manifest_md(manifest: dict) -> str:
         for row in manifest["reviews"]:
             note = row["contract_note"].replace("|", "\\|").replace("\n", " ")
             lines.append(f"| {row['blind_id']} | {row['status']} | {row['file']} | {note} |")
+    if manifest.get("findings"):
+        lines.extend(_render_findings_md(manifest["findings"]))
     return "\n".join(lines) + "\n"
 
 
@@ -269,17 +449,20 @@ def materialize(run: Run, *, settled_ts: float | None = None) -> dict:
             "reviews": [],
         }
     groups = _assign_groups(ordered)
+    opaque_fams = _opaque_family_labels(ordered, groups)
     ts = float(time.time() if settled_ts is None else settled_ts)
     stage = Path(tempfile.mkdtemp(prefix=".blind-stage-", dir=run.base))
     try:
         reviews: list[dict] = []
         created_files: list[Path] = []
+        finding_entries: list[tuple[str, str, str]] = []
         for name, bid, _family, _record in ordered:
             src = run.result_path(name, draft=False)
             if not src.is_file():
                 raise RuntimeError(f"missing settled answer file for blind projection: {src.name}")
             raw = src.read_bytes()
             text = raw.decode("utf-8", errors="replace")
+            finding_entries.append((bid, opaque_fams[bid], text))
             status, note = _contract_summary(text, run.contract)
             fname = f"{bid}.md"
             dst = stage / fname
@@ -303,6 +486,9 @@ def materialize(run: Run, *, settled_ts: float | None = None) -> dict:
             "policy_warning_count": warnings,
             "reviews": reviews,
         }
+        findings_summary = summarize_findings(finding_entries)
+        if findings_summary is not None:
+            manifest["findings"] = findings_summary
         manifest_json = stage / "MANIFEST.json"
         manifest_md = stage / "MANIFEST.md"
         manifest_json.write_text(json.dumps(manifest, indent=2) + "\n", encoding="utf-8")
@@ -358,16 +544,19 @@ def _read_only_manifest(run: Run) -> dict | None:
             "reviews": [],
         }
     groups = _assign_groups(ordered)
+    opaque_fams = _opaque_family_labels(ordered, groups)
     reviews = []
+    finding_entries: list[tuple[str, str, str]] = []
     for name, bid, _family, _record in ordered:
         src = run.result_path(name, draft=False)
         text = src.read_text(encoding="utf-8", errors="replace") if src.is_file() else ""
+        finding_entries.append((bid, opaque_fams[bid], text))
         status, note = _contract_summary(text, run.contract)
         entry = {"blind_id": bid, "file": f"{bid}.md", "status": status, "contract_note": note}
         if bid in groups:
             entry["group"] = groups[bid]
         reviews.append(entry)
-    return {
+    out = {
         "xcheck_id": key["xcheck_id"],
         "dir": BLIND_DIR if blind_dir(run.base).is_dir() else None,
         "total_lanes": total,
@@ -377,6 +566,10 @@ def _read_only_manifest(run: Run) -> dict | None:
         "policy_warning_count": warnings,
         "reviews": reviews,
     }
+    findings_summary = summarize_findings(finding_entries)
+    if findings_summary is not None:
+        out["findings"] = findings_summary
+    return out
 
 
 def _blind_lane_rows(run: Run, *, auto_revealed: bool) -> list[dict]:
@@ -604,10 +797,13 @@ def reveal(run: Run, adjudication: Path | None = None, *, as_json: bool = False)
 
     mapping: list[dict] = []
     family_lanes: dict[str, list[str]] = {}
+    named_finding_entries: list[tuple[str, str, str]] = []
     for name, bid, family, record in ordered:
         lane_obj = run.lane(name)
         account = (run.accounts or {}).get(name)
         ans = run.result_path(name, draft=False)
+        if ans.is_file():
+            named_finding_entries.append((name, family, ans.read_text(encoding="utf-8", errors="replace")))
         entry = {
             "blind_id": bid,
             "file": f"{BLIND_DIR}/{bid}.md",
@@ -627,6 +823,7 @@ def reveal(run: Run, adjudication: Path | None = None, *, as_json: bool = False)
         family_lanes.setdefault(family, []).append(name)
 
     correlation = {fam: members for fam, members in family_lanes.items() if len(members) >= 2}
+    findings_summary = summarize_findings(named_finding_entries)
     drafts = {}
     for name in run.lanes:
         record = _exit_record(run, name) or {}
@@ -645,6 +842,8 @@ def reveal(run: Run, adjudication: Path | None = None, *, as_json: bool = False)
         "correlation_groups": correlation,
         "drafts": drafts,
     }
+    if findings_summary is not None:
+        record_payload["findings"] = findings_summary
     if existing is None:
         try:
             fd = os.open(rpath, os.O_WRONLY | os.O_CREAT | os.O_EXCL, 0o600)
@@ -706,6 +905,8 @@ def reveal(run: Run, adjudication: Path | None = None, *, as_json: bool = False)
         lines += ["", "## Same-family correlation (treat as one signal)", ""]
         for fam, members in sorted(correlation.items()):
             lines.append(f"- `{fam}`: {', '.join(members)}")
+    if findings_summary is not None:
+        lines.extend(_render_findings_md(findings_summary))
     if drafts:
         lines += ["", "## Diagnostic drafts (non-final leads)", ""]
         for lane_name, rel in sorted(drafts.items()):

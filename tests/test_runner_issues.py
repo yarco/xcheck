@@ -178,7 +178,7 @@ class ReportStartup(unittest.TestCase):
         self.assertIn('startup-unavailable', problem)
 
     def doctor(self, probe, listing_failure=False, suffix=False, acp_models=None, report=None,
-               fetch=None, session_probe=None, registry=None):
+               fetch=None, session_probe=None, registry=None, unavailable=None):
         helps = {tuple(cmd): (support.FIX / 'cli-help' / f'{kind.replace(" ", "-")}.txt').read_text()
                  for kind, (cmd, _) in adapters.HELP_COMMANDS.items()}
         self.calls = []
@@ -206,7 +206,8 @@ class ReportStartup(unittest.TestCase):
                 patch.object(install, 'source_root', return_value=support.REPO), \
                 patch.object(install, 'installed_digest', return_value=install.digest(support.REPO)), \
                 patch.object(run.subprocess, 'run', side_effect=fake_run), \
-                patch.object(adapters, 'unavailable', return_value=None), \
+                patch.object(adapters, 'unavailable', **({"side_effect": unavailable} if callable(unavailable)
+                                                         else {"return_value": unavailable})), \
                 patch.object(grok, 'probe_session',
                              return_value=session_probe or support.grok_probe_ok(Path(probe_tmp))), \
                 discovery_or_fetch, \

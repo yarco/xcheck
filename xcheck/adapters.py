@@ -29,20 +29,24 @@ from .types import Lane, Launch
 KINDS = ("codex", "claude", "grok", "agy", "opencode", "devin", "cline", "vibe", "viktor")
 NATIVE_FREE_PROVIDERS = ("kilo",)
 
-DEVIN_FREE_DEFAULT = Lane("devin", "swe-2-flash-medium")
-
 DEFAULT_ROSTER = (
     Lane("codex", "gpt-6.2-sol", "high"),
     Lane("claude", "claude-opus-5-5", "high"),
     Lane("grok", "grok-4.7", "xhigh"),
     Lane("agy", "gemini-4-neon", "high"),
-    DEVIN_FREE_DEFAULT,
 )
 
 # Offers awaiting usable qualification, not excluded models. A deferral
 # records an observed run outcome, never an inferred permanent model defect.
 # Recheck current access and investigate the failure boundary before retesting.
-DEFERRED = ()
+# Entries match by exact `(kind, model)` (ignoring effort); list exact wire IDs
+# with no effort (e.g. `Lane("opencode", "kilo/vendor/model:free")`).
+DEFERRED = (
+    # 2026-12-01: 0/4 done across live Cline 3.0.76 `--act` trials (dropped
+    # VERDICT headings, mutated PROOF tokens, fenced RESULT_COMPLETE); stays
+    # selectable via --add/--lanes, held out of automatic default-run selection.
+    Lane("cline", "nvidia/nemotron-3.5-lightning-free"),
+)
 
 
 def parse_lane(spec: str) -> Lane:
@@ -114,9 +118,14 @@ def parse_free_lanes(selectors) -> tuple[Lane, ...]:
 
 # Pinned add-ons and the externally maintained free roster. Free lanes may
 # also be selected per default run. `xcheck models` marks a ready row
-# `pinned` when it is here, else `--add` until the next refresh adds it.
-PINNED_OPT_IN = (Lane("agy", "gemini-4-hydrogen", "high"),
-                 Lane("vibe", "mistral-large-4-0", "high"), Lane("vibe", "zai-glm-5-3", "high"))
+# `pinned` when it is here (unless in `DEFERRED`), else `--add` until the
+# next refresh adds it.
+PINNED_OPT_IN = (
+    Lane("agy", "gemini-4-hydrogen", "high"),
+    Lane("devin", "swe-2-flash-medium"),
+    Lane("vibe", "mistral-large-4-0", "high"),
+    Lane("vibe", "zai-glm-5-3", "high"),
+)
 OPT_IN = (*PINNED_OPT_IN, *free_lanes())
 
 
@@ -180,7 +189,7 @@ class Unavailable(Exception):
 
 
 def launch(lane: Lane, work: Path, message: Path, log: Path, web: bool,
-           store: Path | None = None) -> Launch:
+           store: Path | None = None, *, order_seed: str | None = None) -> Launch:
     """The command for one lane. `work` is its workspace, `log` its forensic
     log, `store` the OpenCode account store of a Zen lane (None: native default)."""
     if lane.kind == "codex":
@@ -202,6 +211,8 @@ def launch(lane: Lane, work: Path, message: Path, log: Path, web: bool,
         return _vibe_launch(lane, work, message, log, web)
     if lane.kind == "viktor":
         from . import viktor
+        if order_seed is not None:
+            return viktor.launch(lane, work, message, log, web, order_seed=order_seed)
         return viktor.launch(lane, work, message, log, web)
     raise ValueError(f"unknown kind {lane.kind}")
 
@@ -1035,8 +1046,12 @@ def unavailable(lane: Lane) -> str | None:
             _, binary = cline.installation()
             out = subprocess.run([str(binary), "--help"], capture_output=True, text=True, timeout=15,
                                  env=lane_env(Launch([], None, kind="cline"), Path.cwd()))
-            if out.returncode or any(flag not in out.stdout for flag in cline.FLAGS):
-                return "startup-unavailable: Cline native help no longer exposes the required flags"
+            if out.returncode:
+                return f"startup-unavailable: Cline --help exited {out.returncode}"
+            missing = [flag for flag in cline.FLAGS
+                       if not re.search(rf"(?<![A-Za-z0-9_-]){re.escape(flag)}(?![A-Za-z0-9_-])", out.stdout)]
+            if missing:
+                return f"startup-unavailable: Cline native help no longer exposes the required flags (missing: {', '.join(missing)})"
         except (OSError, ValueError, KeyError, subprocess.SubprocessError):
             return "startup-unavailable: Cline native npm installation could not be verified"
         return cline.auth_problem()

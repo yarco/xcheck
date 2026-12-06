@@ -36,6 +36,7 @@ class FakeViktorServer:
                  list_threads_fail_once: bool = False,
                  wait_outcomes: list[dict | str] | None = None,
                  result_payload: dict | None = None,
+                 result_fail_once_status: int | None = None,
                  hold_wait_event: threading.Event | None = None,
                  wait_entered: threading.Event | None = None,
                  heartbeat_count: int = 2,
@@ -51,6 +52,7 @@ class FakeViktorServer:
             "markdown": "### 1) VERDICT\nReviewed staged packet cleanly.\n\nPROOF: MANIFEST_TAIL_TOKEN: tok-viktor\nRESULT_COMPLETE",
             "artifacts": [],
         }
+        self.result_fail_once_status = result_fail_once_status
         self.hold_wait_event = hold_wait_event
         self.wait_entered = wait_entered
         self.heartbeat_count = heartbeat_count
@@ -61,6 +63,7 @@ class FakeViktorServer:
         self.calls: list[tuple[str, dict, str]] = []
         self.cancelled_runs: list[str] = []
         self._list_attempts = 0
+        self._result_attempts = 0
         self._lock = threading.Lock()
         self._server: ThreadingHTTPServer | None = None
         self._thread: threading.Thread | None = None
@@ -210,6 +213,16 @@ class FakeViktorServer:
                     self._send_rpc(req_id, outcome)
                     return
                 if tool == "get_run_result":
+                    with outer._lock:
+                        outer._result_attempts += 1
+                        fail_status = (
+                            outer.result_fail_once_status
+                            if outer.result_fail_once_status and outer._result_attempts == 1
+                            else None
+                        )
+                    if fail_status is not None:
+                        self._send_json(fail_status, {"detail": "transient upstream error"})
+                        return
                     self._send_rpc(req_id, outer.result_payload)
                     return
                 if tool == "cancel_run":
@@ -323,6 +336,21 @@ class ViktorSelectorsAndPolicy(unittest.TestCase):
         self.assertIn("Do not use web search, cloud browser, or web fetch tools", packet)
         self.assertIn("Do not identify which lane you are", packet)
 
+    def test_viktor_message_avoids_after_all_tools_contradiction_and_overrides_prompt(self):
+        for web in (True, False):
+            for is_blind in (True, False):
+                msg = run._message(web, "viktor", blind=is_blind)
+                self.assertNotIn("Print your complete answer as your final message after all tools", msg)
+                self.assertIn("ends the run immediately", msg)
+                self.assertIn("See final message", msg)
+                self.assertIn("after all tools", msg)  # explicit override referencing PROMPT.md's phrasing
+                self.assertIn("RESULT_COMPLETE", msg)
+                self.assertIn("RESULT_INVALID", msg)
+        # Local CLI/ACP lanes keep the unchanged post-tool final-message rule.
+        for kind in ("codex", "claude", "grok", "agy", "opencode", "devin", "cline", "vibe"):
+            self.assertIn("Print your complete answer as your final message after all tools",
+                          run._message(True, kind, blind=False))
+
 
 class ViktorAuthCustody(unittest.TestCase):
     def test_keychain_errors_and_url_binding_never_leak_tokens(self):
@@ -433,6 +461,47 @@ class ViktorPackaging(unittest.TestCase):
             with self.assertRaises(adapters.Unavailable) as ctx:
                 viktor.launch(Lane("viktor", "smarter"), sym, msg, log, True)
             self.assertIn("symlink", str(ctx.exception))
+
+    def test_package_packet_appends_delivery_reminder_and_defaults_to_real_viktor_preamble(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            work = _stage_packet(Path(tmp) / "work")
+            default_packaged = viktor.package_packet(work)
+            explicit_packaged = viktor.package_packet(work, run._message(True, "viktor", blind=True))
+            self.assertEqual(default_packaged, explicit_packaged)
+            end_marker = "--- END OF STAGED PACKET FILES ---"
+            self.assertIn(end_marker, default_packaged)
+            after_files = default_packaged.split(end_marker, 1)[1]
+            self.assertIn(viktor.DELIVERY_REMINDER, after_files)
+            self.assertIn("See final message", after_files)
+            self.assertIn("ends the run immediately", after_files)
+            # Proof target remains last inside the staged files block, before the closing reminder.
+            staged_block = default_packaged.split(end_marker, 1)[0]
+            self.assertGreater(
+                staged_block.index("=== FILE: evidence/manifest-tail.txt ==="),
+                staged_block.index("=== FILE: evidence/src/app.py ==="),
+            )
+            # Tight max_chars counts the closing reminder too and fails closed.
+            with self.assertRaises(viktor.PayloadTooLarge):
+                viktor.package_packet(work, max_chars=len(default_packaged) - 1)
+
+    def test_package_packet_order_seed_permutes_evidence_deterministically_with_proof_target_last(self):
+        extra = {f"mod_{i}.py": f"VAL = {i}\n" for i in range(1, 7)}
+        with tempfile.TemporaryDirectory() as tmp:
+            work = _stage_packet(Path(tmp) / "work", extra_files=extra)
+            before_disk = sorted(p.relative_to(work).as_posix() for p in work.rglob("*") if p.is_file())
+            p_a1 = viktor.package_packet(work, order_seed="seed-lane-alpha")
+            p_a2 = viktor.package_packet(work, order_seed="seed-lane-alpha")
+            p_b = viktor.package_packet(work, order_seed="seed-lane-beta")
+            after_disk = sorted(p.relative_to(work).as_posix() for p in work.rglob("*") if p.is_file())
+            self.assertEqual(before_disk, after_disk)
+            self.assertEqual(p_a1, p_a2)
+            self.assertNotEqual(p_a1, p_b)
+            for packaged in (p_a1, p_b):
+                headers = [line for line in packaged.splitlines() if line.startswith("=== FILE: ")]
+                self.assertEqual(headers[0], "=== FILE: PACKET.md ===")
+                self.assertEqual(headers[1], "=== FILE: PROMPT.md ===")
+                self.assertEqual(headers[-1], "=== FILE: evidence/manifest-tail.txt ===")
+                self.assertEqual(len(headers), 2 + 1 + len(extra) + 1)
 
 
 class ViktorLiveFakeTransport(unittest.TestCase):
@@ -573,6 +642,8 @@ class ViktorLiveFakeTransport(unittest.TestCase):
             ("failed", [{"status": "failed", "error": {"message": "sandbox crashed"}}], {}, "sandbox crashed"),
             ("artifacts-only", [{"status": "completed"}], {"markdown": "", "artifacts": [{"name": "report.md"}]},
              "artifact file(s) only"),
+            ("empty-markdown", [{"status": "completed"}], {"markdown": "   ", "artifacts": []},
+             "no final markdown answer"),
         ):
             with self.subTest(name=name):
                 srv = FakeViktorServer(wait_outcomes=outcomes, result_payload=result_payload).start()
@@ -592,6 +663,78 @@ class ViktorLiveFakeTransport(unittest.TestCase):
                 self.assertFalse(reader.completed)
                 self.assertIsNotNone(reader.error)
                 self.assertIn(expect_fragment, reader.error)
+
+    def test_exec_lane_handles_real_nested_wait_shape_and_retries_get_run_result_502(self):
+        fixture_ok = json.loads((REPO / "tests/fixtures/viktor-wait-completed.json").read_text(encoding="utf-8"))
+        # 1) Embedded result.markdown in Viktor 1.30.0 nested wait_for_run response completes without extra fetch.
+        srv_ok = FakeViktorServer(wait_outcomes=[fixture_ok]).start()
+        self.addCleanup(srv_ok.stop)
+        with tempfile.TemporaryDirectory() as tmp, self._patch_auth(srv_ok.url):
+            payload_path = Path(tmp) / "payload.txt"
+            payload_path.write_text("Review payload", encoding="utf-8")
+            buf = io.StringIO()
+            with redirect_stdout(buf):
+                rc = viktor.exec_lane("smarter", payload_path, "idem-nested-ok",
+                                      Path(tmp) / "harness.log", url=srv_ok.url)
+        self.assertEqual(rc, 0, buf.getvalue())
+        self.assertNotIn("get_run_result", [name for name, _, _ in srv_ok.calls])
+        reader = adapters.Reader("viktor", True)
+        for line in buf.getvalue().splitlines():
+            reader.feed(json.loads(line))
+        reader.finish()
+        self.assertTrue(reader.completed)
+        self.assertIn("RESULT_COMPLETE", reader.text)
+
+        # 2) Completed wait without embedded markdown retries transient 502 on read-only get_run_result.
+        completed_no_result = {"thread_id": fixture_ok["thread_id"], "run": fixture_ok["run"]}
+        srv_retry = FakeViktorServer(
+            wait_outcomes=[completed_no_result],
+            result_payload=fixture_ok["result"],
+            result_fail_once_status=502,
+        ).start()
+        self.addCleanup(srv_retry.stop)
+        with tempfile.TemporaryDirectory() as tmp, self._patch_auth(srv_retry.url), \
+                patch.object(viktor.time, "sleep"):
+            payload_path = Path(tmp) / "payload.txt"
+            payload_path.write_text("Review payload", encoding="utf-8")
+            buf = io.StringIO()
+            with redirect_stdout(buf):
+                rc = viktor.exec_lane("smarter", payload_path, "idem-result-502",
+                                      Path(tmp) / "harness.log", url=srv_retry.url)
+        self.assertEqual(rc, 0, buf.getvalue())
+        tools = [name for name, _, _ in srv_retry.calls]
+        self.assertEqual(tools.count("get_run_result"), 2, tools)
+        self.assertEqual(tools.count("create_thread"), 1, tools)
+
+    def test_stub_markdown_never_retries_turn_or_reads_messages_and_settles_invalid(self):
+        fixture_stub = json.loads((REPO / "tests/fixtures/viktor-wait-stub.json").read_text(encoding="utf-8"))
+        srv = FakeViktorServer(wait_outcomes=[fixture_stub]).start()
+        self.addCleanup(srv.stop)
+        with tempfile.TemporaryDirectory() as tmp, self._patch_auth(srv.url):
+            base = _stage_packet(Path(tmp) / "stub-base")
+            contract = validate.preflight(base)
+            payload_path = Path(tmp) / "payload.txt"
+            payload_path.write_text("Review payload", encoding="utf-8")
+            buf = io.StringIO()
+            with redirect_stdout(buf):
+                rc = viktor.exec_lane("smarter", payload_path, "idem-stub",
+                                      Path(tmp) / "harness.log", url=srv.url)
+        self.assertEqual(rc, 0, buf.getvalue())
+        tools = [name for name, _, _ in srv.calls]
+        self.assertNotIn("send_message", tools)
+        self.assertNotIn("list_messages", tools)
+        self.assertEqual(tools.count("create_thread"), 1)
+        reader = adapters.Reader("viktor", True)
+        for line in buf.getvalue().splitlines():
+            reader.feed(json.loads(line))
+        reader.finish()
+        self.assertTrue(reader.completed)
+        self.assertEqual(reader.text, "See final message (full review printed there).")
+        status, reason = settlement.decide(reader, settlement.Outcome(code=0), contract, "fallback")
+        self.assertEqual(status, "invalid")
+        self.assertIn("RESULT_COMPLETE", reason)
+        self.assertIn("VERDICT", reason)
+        self.assertIn("PROOF", reason)
 
     def test_sigterm_interrupts_wait_and_calls_cancel_run_remotely(self):
         hold = threading.Event()
@@ -695,8 +838,8 @@ class ViktorLiveFakeTransport(unittest.TestCase):
             # Build a real Launch for viktor pointing exec_lane at our local fake server.
             real_launch = viktor.launch
 
-            def patched_launch(ln, work, message, log, web):
-                spec = real_launch(ln, work, message, log, web)
+            def patched_launch(ln, work, message, log, web, **kw):
+                spec = real_launch(ln, work, message, log, web, **kw)
                 payload_arg = spec.argv[spec.argv.index("--payload") + 1]
                 idem_arg = spec.argv[spec.argv.index("--idempotency-key") + 1]
                 log_arg = spec.argv[spec.argv.index("--log") + 1]

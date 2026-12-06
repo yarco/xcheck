@@ -63,7 +63,9 @@ def check() -> int:
           f"replace agy_acp_server.par and localharness_external together from that release")
     # Free lanes come from the roster at launch; a default that names one goes
     # stale the moment the refresh drops it.
-    declared, eligible = freeroster.load(adapters.FREE_ROSTER)
+    declared, ready = freeroster.load(adapters.FREE_ROSTER, include_deferred=True)
+    eligible = [lane for lane in ready if not freeroster.is_deferred(lane)]
+    deferred_count = len(ready) - len(eligible)
     for lane in adapters.DEFAULT_ROSTER:
         if problem := freeroster.default_pin_problem(lane, declared):
             print(f"FAIL {problem}")
@@ -72,10 +74,19 @@ def check() -> int:
         counts: dict[str, int] = {}
         for lane in eligible:
             counts[freeroster.provider(lane)] = counts.get(freeroster.provider(lane), 0) + 1
-        print(f"{'ok  ' if counts else 'FAIL'} free lanes: {freeroster.PER_PROVIDER} per provider from "
-              f"{adapters.FREE_ROSTER} (eligible: " +
-              (", ".join(f"{p} {n}" for p, n in sorted(counts.items())) or "none") + ")")
-        bad += not counts
+        summary = ", ".join(f"{p} {n}" for p, n in sorted(counts.items())) or "none"
+        if counts:
+            extra = f"; deferred: {deferred_count}" if deferred_count else ""
+            print(f"ok   free lanes: {freeroster.PER_PROVIDER} per provider from "
+                  f"{adapters.FREE_ROSTER} (eligible: {summary}{extra})")
+        elif deferred_count:
+            print(f"warn free lanes: {freeroster.PER_PROVIDER} per provider from "
+                  f"{adapters.FREE_ROSTER} (eligible: none; deferred: {deferred_count}; "
+                  "default runs add no free lanes)")
+        else:
+            print(f"FAIL free lanes: {freeroster.PER_PROVIDER} per provider from "
+                  f"{adapters.FREE_ROSTER} (eligible: none)")
+            bad += 1
     pins = tuple(dict.fromkeys((*adapters.DEFAULT_ROSTER, *adapters.OPT_IN)))  # a pin may also be a local default
     providers = ({"opencode"} | {p.model.split("/", 1)[0] for p in pins if p.kind == "opencode"}) & set(models.SOURCES)
     if any(p.kind == "cline" for p in pins):
@@ -114,8 +125,11 @@ def check() -> int:
         elif peer.kind == "cline":
             problem = adapters.unavailable(peer)
             verdict = verdicts.get(f"cline:{peer.model}", "unknown")
-            print(f"{'FAIL' if problem or verdict == 'gone' else 'ok  '} cline pin {peer.model}: {problem or verdict}")
-            bad += bool(problem) or verdict == "gone"
+            deferred = freeroster.is_deferred(peer)
+            suffix = " (deferred)" if not problem and deferred else ""
+            label = "FAIL" if problem or (verdict == "gone" and not deferred) else "warn" if verdict == "gone" else "ok  "
+            print(f"{label} cline pin {peer.model}: {problem or verdict}{suffix}")
+            bad += bool(problem) or (verdict == "gone" and not deferred)
         elif peer.kind == "opencode":
             provider = peer.model.split("/", 1)[0]
             if provider not in catalogs:
@@ -123,16 +137,16 @@ def check() -> int:
             catalog, problem = catalogs[provider]
             ok = problem is None and peer.model in catalog
             verdict = verdicts.get(f"opencode:{peer.model}", "unknown")
-            print(f"{verdict:8}opencode pin {peer.model}: " +
+            deferred = freeroster.is_deferred(peer)
+            suffix = " (deferred)" if deferred else ""
+            failure = "FAIL " if problem else ""
+            print(f"{failure}{verdict:8}opencode pin {peer.model}: " +
                   (f"unchecked: {problem}" if problem else "listed by model API" if ok else
-                   "NOT in opencode api model.list --standalone"))
-            bad += not ok or verdict == "gone"
+                   "NOT in opencode api model.list --standalone") + suffix)
+            bad += bool(problem) or (not deferred and (not ok or verdict == "gone"))
         elif peer.kind == "devin":
-            require_free = peer == adapters.DEVIN_FREE_DEFAULT
-            problem = adapters.unavailable(peer) or devin.admission(
-                peer, require_free=require_free, models=devin_models)
-            status = ("listed as Free and offered by devin acp" if require_free
-                      else "offered by devin acp") if problem is None else problem
+            problem = adapters.unavailable(peer) or devin.admission(peer, models=devin_models)
+            status = "offered by devin acp" if problem is None else problem
             print(f"{'FAIL' if problem else 'ok  '} devin model {peer.model}: {status}")
             bad += bool(problem)
         elif peer.kind in MODEL_LISTS:

@@ -129,13 +129,13 @@ def _rpc(argv: list[str], messages: list[dict], want: int) -> dict:
     try:
         p.stdin.write(b"".join(json.dumps(m).encode() + b"\n" for m in messages))
         p.stdin.flush()
-        deadline, buf = time.time() + TIMEOUT, b""
-        while (left := deadline - time.time()) > 0:
+        deadline, buf = time.monotonic() + TIMEOUT, b""
+        while (left := deadline - time.monotonic()) > 0:
             if not select.select([p.stdout], [], [], left)[0]:
                 break
             chunk = os.read(p.stdout.fileno(), 65536)
             if not chunk:
-                break
+                raise ValueError("codex app-server closed stdout before the rate-limit reply")
             *lines, buf = (buf + chunk).split(b"\n")
             for line in lines:
                 try:
@@ -191,10 +191,10 @@ def _claude(lane: Lane) -> dict[str, float]:
             info = event.get("rate_limit_info")  # the latest reading wins
         elif event.get("type") == "result" and event.get("is_error"):
             error = " ".join(str(event.get("result", "")).split())[:160]
+    if CLAUDE_AUTH_FAILURE.search(error):
+        raise LoginRequired(f"Claude refused xcheck's token: {claude_token.SETUP}")
     if info is not None:
         return claude_windows(info)
-    if CLAUDE_AUTH_FAILURE.search(error):
-        raise LoginRequired(f"Claude refused xcheck's token ({error}): {claude_token.SETUP}")
     raise ValueError(f"Claude probe reported no rate_limit_event (exit {code}{'; ' + error if error else ''})")
 
 
@@ -409,10 +409,15 @@ def _agy_argv(args: list[str]) -> list[str]:
 
 
 def _agy(lane: Lane) -> dict[str, float]:
-    version = subprocess.run(_agy_argv(["--version"]), capture_output=True, text=True, timeout=TIMEOUT).stdout
-    parts = tuple(int(x) for x in re.findall(r"\d+", version)[:3])
-    if len(parts) != 3 or parts < AGY_USAGE_SINCE:
-        raise ValueError(f"agy {version.strip() or '?'} predates the zero-turn /usage command")
+    probe = subprocess.run(_agy_argv(["--version"]), capture_output=True, text=True, timeout=TIMEOUT)
+    if probe.returncode:
+        raise ValueError(f"agy --version failed (exit {probe.returncode})")
+    version = probe.stdout.strip()
+    match = re.fullmatch(r"(?:agy\s+)?v?(\d+)\.(\d+)\.(\d+)", version, re.I)
+    if not match:
+        raise ValueError("unrecognized agy --version output")
+    if tuple(map(int, match.groups())) < AGY_USAGE_SINCE:
+        raise ValueError(f"agy {version} predates the zero-turn /usage command")
     p = subprocess.run(_agy_argv(["-p", "/usage", "--output-format", "json", "--print-timeout", "90s"]),
                        capture_output=True, timeout=AGY_TIMEOUT)
     if re.search(rb"select login method|not logged into antigravity", p.stdout + p.stderr, re.I):

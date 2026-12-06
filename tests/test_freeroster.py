@@ -159,6 +159,42 @@ class Selection(unittest.TestCase):
             with self.subTest(spec=spec):
                 self.assertEqual(freeroster.free_shaped(adapters.parse_lane(spec)), free)
 
+    def test_deferred_offers_are_excluded_from_automatic_selection_but_allowed_explicitly(self):
+        held = "cline:vendor/held-free"
+        held_high = "cline:vendor/held-free:high"
+        active = "cline:cline-free/active-model"
+        unsuffixed = "opencode:opencode/held-zen"
+        roster_path = write_roster(
+            Path(self.tmp.name),
+            {held: record(), held_high: record(), active: record(), unsuffixed: record()},
+            not_ready=(),
+        )
+        deferred = (Lane("cline", "vendor/held-free"), Lane("opencode", "opencode/held-zen"))
+        with patch.object(adapters, "DEFERRED", deferred):
+            declared, eligible = freeroster.load(roster_path)
+            self.assertEqual(len(declared), 4)
+            self.assertEqual([lane.model for lane in eligible], ["cline-free/active-model"])
+            _, all_ready = freeroster.load(roster_path, include_deferred=True)
+            self.assertEqual(len(all_ready), 4)
+            # Even with an empty snapshot, an unsuffixed deferred OpenCode offer is refused as a default pin.
+            self.assertIsNotNone(freeroster.default_pin_problem(adapters.parse_lane(unsuffixed + ":high"), ()))
+            with patch.object(freeroster, "PER_PROVIDER", 2):
+                kept, automatic = freeroster.default_lanes((), "other", Path(self.tmp.name) / "run", roster_path)
+                self.assertEqual(kept, [])
+                self.assertEqual([lane.model for lane in automatic], ["cline-free/active-model"])
+                explicit = adapters.parse_lane(held)
+                kept_add, auto_add = freeroster.default_lanes(
+                    (), "other", Path(self.tmp.name) / "run", roster_path, [explicit]
+                )
+                self.assertEqual(kept_add, [explicit])
+                self.assertEqual([lane.model for lane in auto_add], ["cline-free/active-model"])
+
+    def test_live_deferred_entries_are_valid_effortless_free_selectors(self):
+        for entry in adapters.DEFERRED:
+            self.assertIn(entry.kind, ("opencode", "cline"))
+            self.assertEqual(entry.effort, "")
+            self.assertEqual(adapters.parse_lane(f"{entry.kind}:{entry.model}"), entry)
+
 
 class PriceAdmission(unittest.TestCase):
     def test_zen_uses_the_live_join_and_refuses_missing_price(self):
@@ -245,6 +281,68 @@ class Doctor(unittest.TestCase):
             code, text = case.doctor(ok)
         self.assertEqual(code, 1, text)
         self.assertIn("FAIL default lane opencode-minimax-m9-free is a free offer", text)
+
+    def test_doctor_warns_when_all_ready_free_lanes_are_deferred_and_fails_when_empty(self):
+        from test_runner_issues import ReportStartup
+        case = ReportStartup("test_doctor_checks_an_agy_pin_effort_against_the_model_offer")
+        ok = subprocess.CompletedProcess([], 0, case._version_json(), "")
+        held_cline = Lane("cline", "vendor/held-free")
+        held_open = Lane("opencode", "opencode/held-zen-free")
+        with tempfile.TemporaryDirectory() as tmp:
+            deferred_only = write_roster(
+                Path(tmp),
+                {"cline:vendor/held-free": record(), "opencode:opencode/held-zen-free": record()},
+                not_ready=(),
+            )
+            gone_report = {
+                "models": [],
+                "providers": {
+                    "cline": {"status": "ok", "rows": []},
+                    "opencode": {"status": "ok", "rows": [], "client_ids": []},
+                },
+            }
+            with patch.object(freeroster, "PER_PROVIDER", 2), \
+                    patch.object(adapters, "FREE_ROSTER", deferred_only), \
+                    patch.object(adapters, "OPT_IN", (*adapters.PINNED_OPT_IN, held_cline, held_open)), \
+                    patch.object(adapters, "DEFERRED", (held_cline, held_open)):
+                code, text = case.doctor(ok, report=gone_report)
+                unreadable = {"status": "ok", "rows": [], "client_error": "TimeoutError"}
+                with patch.dict(gone_report["providers"], opencode=unreadable):
+                    failed, diagnostic = case.doctor(ok, report=gone_report)
+                self.assertEqual(failed, 1, diagnostic)
+                self.assertRegex(diagnostic, r"FAIL \w+ +opencode pin opencode/held-zen-free: unchecked: model API failed")
+            self.assertEqual(code, 0, text)
+            self.assertIn("warn free lanes: 2 per provider", text)
+            self.assertIn("(eligible: none; deferred: 2; default runs add no free lanes)", text)
+            self.assertIn("warn cline pin vendor/held-free: gone (deferred)", text)
+            self.assertIn("opencode pin opencode/held-zen-free: NOT in opencode api model.list --standalone (deferred)", text)
+
+            # An active (non-deferred) gone Cline pin still fails doctor.
+            with patch.object(freeroster, "PER_PROVIDER", 2), \
+                    patch.object(adapters, "FREE_ROSTER", deferred_only), \
+                    patch.object(adapters, "OPT_IN", (*adapters.PINNED_OPT_IN, held_cline, held_open)), \
+                    patch.object(adapters, "DEFERRED", (held_open,)):
+                code, text = case.doctor(ok, report=gone_report)
+            self.assertEqual(code, 1, text)
+            self.assertIn("FAIL cline pin vendor/held-free: gone", text)
+
+            # A Cline CLI/OAuth problem still fails doctor even when the pin is deferred.
+            def cline_broken(lane):
+                return "startup-unavailable: missing --act" if lane.kind == "cline" else None
+            with patch.object(freeroster, "PER_PROVIDER", 2), \
+                    patch.object(adapters, "FREE_ROSTER", deferred_only), \
+                    patch.object(adapters, "OPT_IN", (*adapters.PINNED_OPT_IN, held_cline, held_open)), \
+                    patch.object(adapters, "DEFERRED", (held_cline, held_open)):
+                code, text = case.doctor(ok, report=gone_report, unavailable=cline_broken)
+            self.assertEqual(code, 1, text)
+            self.assertIn("FAIL cline pin vendor/held-free: startup-unavailable: missing --act", text)
+
+            empty_roster = write_roster(Path(tmp), {}, not_ready=())
+            with patch.object(freeroster, "PER_PROVIDER", 2), patch.object(adapters, "FREE_ROSTER", empty_roster):
+                code, text = case.doctor(ok)
+            self.assertEqual(code, 1, text)
+            self.assertIn("FAIL free lanes: 2 per provider", text)
+            self.assertIn("(eligible: none)", text)
 
 
 if __name__ == "__main__":

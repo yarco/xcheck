@@ -107,15 +107,41 @@ class Cline(unittest.TestCase):
                 patch.object(models, "fetch", return_value=FEED):
             spec = adapters.launch(peer, self.root, self.root / "message", log, False)
         self.assertEqual(spec.argv[0], str(self.root / "native"))
+        self.assertIn("--act", spec.argv)
+        self.assertNotIn("--data-dir", spec.argv)
         self.assertEqual(spec.argv[spec.argv.index("--provider") + 1], "cline")
         self.assertEqual(spec.argv[spec.argv.index("--model") + 1], MODEL)
         self.assertEqual(spec.argv[spec.argv.index("--retries") + 1], "1")
         self.assertEqual(spec.argv[spec.argv.index("--thinking") + 1], "high")
         self.assertEqual(spec.env_set["CLINE_PROVIDER_SETTINGS_PATH"], str(self.auth))
+        self.assertEqual(spec.env_set["CLINE_SESSION_BACKEND_MODE"], "local")
+        self.assertEqual(lane.lane_env(spec, self.root)["CLINE_SESSION_BACKEND_MODE"], "local")
+        global_settings = json.loads((log.parent / "cline-config/data/settings/global-settings.json").read_text())
+        self.assertEqual(global_settings, {"autoUpdateEnabled": False, "telemetryOptOut": True})
         self.assertIsNone(spec.stdin)
         self.assertEqual(spec.argv[-1], "Review the staged packet")
         self.assertNotIn("SECRET", str(spec))
         self.assertEqual(spec.kind, "cline")
+
+    def test_unavailable_refuses_cline_help_missing_act_flag(self):
+        import subprocess
+        peer = adapters.parse_lane(f"cline:{MODEL}")
+        other_flags = " ".join(flag for flag in cline.FLAGS if flag != "--act")
+        for help_text in (other_flags, f"{other_flags} --action --active"):
+            with self.subTest(help_text=help_text), \
+                    patch.object(cline, "installation", return_value=(self.root, self.root / "native")), \
+                    patch.object(adapters.subprocess, "run", return_value=subprocess.CompletedProcess([], 0, help_text, "")):
+                problem = adapters.unavailable(peer)
+            self.assertIsNotNone(problem)
+            self.assertIn("startup-unavailable", problem)
+            self.assertIn("--act", problem)
+        realistic_help = f"prompt  Runs in yolo mode by default; pass --auto-approve false (or --act/--plan) to opt out.\n{other_flags}\n"
+        with patch.object(cline, "installation", return_value=(self.root, self.root / "native")), \
+                patch.object(adapters.subprocess, "run", return_value=subprocess.CompletedProcess([], 71, "", "")):
+            self.assertIn("--help exited 71", adapters.unavailable(peer))
+        with patch.object(cline, "installation", return_value=(self.root, self.root / "native")), \
+                patch.object(adapters.subprocess, "run", return_value=subprocess.CompletedProcess([], 0, realistic_help, "")):
+            self.assertIsNone(adapters.unavailable(peer))
 
     def test_routing_overrides_and_keys_cannot_reach_a_lane(self):
         with patch.dict(os.environ, {"CLINE_BIN_PATH": "evil", "CLINE_ENVIRONMENT": "local",

@@ -335,6 +335,73 @@ class PacketPreflightEndToEnd(unittest.TestCase):
                     "headless", "other", False, None, None, set(), True,
                 )
 
+    def test_neutrality_lint_warns_without_blocking_launch(self):
+        (self.base / "PACKET.md").write_text(
+            "# Review\n"
+            "The operator convened this review. evidence/ holds the staged files.\n"
+            "Please confirm that our fix correctly handles overflow in evidence/manifest-tail.txt.\n"
+            "Proof target: evidence/manifest-tail.txt\n",
+            encoding="utf-8",
+        )
+        ok = self._run_two_lanes()
+        self.assertEqual(ok.returncode, 0, ok.stdout + ok.stderr)
+        self.assertIn("preflight neutrality warning", ok.stdout)
+        self.assertIn("preflight neutrality warning", (self.base / "supervisor.log").read_text(encoding="utf-8"))
+
+
+class NeutralityAndFindingsExtraction(unittest.TestCase):
+    def test_neutrality_lint_flags_leading_prose_and_ignores_code(self):
+        packet = (
+            "# Audit\n"
+            "Evaluate whether the state machine maintains its invariants under timeout.\n"
+            "Please confirm that the lock is safe.\n"
+            "Do you agree that this patch is obviously buggy?\n"
+            "Inline code `confirm that obviously broken` must not warn.\n"
+            "```md\n"
+            "Please prove that our fix correctly handles everything.\n"
+            "```\n"
+        )
+        warnings = validate.lint_packet_neutrality(packet)
+        self.assertEqual(len(warnings), 3, warnings)
+        self.assertTrue(any("line 3:" in w and "confirmational" in w for w in warnings))
+        self.assertTrue(any("line 4:" in w and "agreement" in w for w in warnings))
+        self.assertTrue(any("line 4:" in w and "presupposed" in w for w in warnings))
+        self.assertFalse(any("line 5:" in w or "line 7:" in w for w in warnings))
+
+    def test_neutral_packet_produces_zero_warnings(self):
+        neutral = (
+            "# Architecture review\n"
+            "Inspect `evidence/mod.py` and identify any soundness bugs, edge cases, or missing tests.\n"
+            "If you find no defects, explain what you verified and why.\n"
+            "Proof target: evidence/manifest-tail.txt\n"
+        )
+        self.assertEqual(validate.lint_packet_neutrality(neutral), [])
+
+    def test_extract_findings_supports_json_and_jsonl_and_ignores_malformed(self):
+        text = (
+            "### 1) VERDICT\nFindings below.\n\n"
+            "```xcheck-findings\n"
+            '[{"id": "F1", "severity": "P1", "location": "src/auth.py:42", '
+            '"claim": "Missing nonce check", "evidence": "replay succeeds"}, '
+            '{"severity": "low", "claim": ""}]\n'
+            "```\n\n"
+            "```xcheck-findings-jsonl\n"
+            '{"id": "F2", "severity": "blocker", "location": "src/db.py:10", "claim": "SQL injection"}\n'
+            "not valid json\n"
+            '{"severity": "nit", "claim": "Unused import"}\n'
+            "```\n"
+        )
+        findings = validate.extract_findings(text)
+        self.assertEqual(len(findings), 3)
+        self.assertEqual(findings[0], {
+            "id": "F1", "severity": "high", "location": "src/auth.py:42",
+            "claim": "Missing nonce check", "evidence": "replay succeeds",
+        })
+        self.assertEqual(findings[1]["severity"], "critical")
+        self.assertEqual(findings[1]["claim"], "SQL injection")
+        self.assertEqual(findings[2]["severity"], "info")
+        self.assertEqual(validate.extract_findings("Plain prose review with no fences."), [])
+
 
 if __name__ == "__main__":
     unittest.main()

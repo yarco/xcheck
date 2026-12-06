@@ -21,7 +21,7 @@ def main() -> None:
         home, binary = root / "home", root / "bin"
         home.mkdir()
         binary.mkdir()
-        for name in ("codex", "claude"):
+        for name in ("codex", "claude", "security"):
             (binary / name).symlink_to(repo / "tests/fake/harness")
         (binary / "python3").symlink_to(sys.executable)
         config = home / ".config/xcheck/config.json"

@@ -407,5 +407,127 @@ class BlindEndToEnd(unittest.TestCase):
         self.assertTrue((self.base / "RESULT-codex-gpt-6.2-sol-high.md").is_file())
 
 
+class StructuredFindingsAndDiversity(unittest.TestCase):
+    def test_singleton_preservation_same_family_dedup_and_jaccard(self):
+        # Two GPT lanes (same family) report F_shared and F_gpt_only -> counts as ONE independent family!
+        # Claude reports F_shared and F_claude_singleton.
+        # Gemini reports ONLY F_gemini_singleton (critical singleton that majority vote would drop!).
+        gpt_a = (
+            "### 1) VERDICT\nReview.\n```xcheck-findings\n"
+            '[{"id": "F1", "severity": "high", "location": "core.py:10", "claim": "Race on lock"}, '
+            '{"id": "F2", "severity": "medium", "location": "core.py:50", "claim": "Leaked fd"}]\n'
+            "```\nPROOF: tok\nRESULT_COMPLETE\n"
+        )
+        gpt_b = (
+            "### 1) VERDICT\nReview.\n```xcheck-findings\n"
+            '[{"id": "A", "severity": "high", "location": "core.py:10", "claim": "race on lock!"}, '
+            '{"id": "B", "severity": "medium", "location": "core.py:50", "claim": "Leaked fd"}]\n'
+            "```\nPROOF: tok\nRESULT_COMPLETE\n"
+        )
+        claude = (
+            "### 1) VERDICT\nReview.\n```xcheck-findings\n"
+            '[{"id": "C1", "severity": "high", "location": "core.py:10", "claim": "Race on lock"}, '
+            '{"id": "C2", "severity": "low", "location": "cli.py:8", "claim": "Typo in help"}]\n'
+            "```\nPROOF: tok\nRESULT_COMPLETE\n"
+        )
+        gemini = (
+            "### 1) VERDICT\nReview.\n```xcheck-findings\n"
+            '[{"id": "G1", "severity": "critical", "location": "auth.py:99", "claim": "Auth bypass"}]\n'
+            "```\nPROOF: tok\nRESULT_COMPLETE\n"
+        )
+        summary = blind.summarize_findings([
+            ("codex-a", "gpt", gpt_a),
+            ("codex-b", "gpt", gpt_b),
+            ("claude-a", "claude", claude),
+            ("agy-a", "gemini", gemini),
+        ])
+        self.assertIsNotNone(summary)
+        self.assertEqual(summary["total_unique_findings"], 4)
+        # Only "Race on lock" is reported by >= 2 independent families (gpt + claude).
+        # "Leaked fd" was reported by two GPT lanes (same family -> 1 family -> singleton!).
+        self.assertEqual(summary["corroborated_count"], 1)
+        self.assertEqual(summary["singleton_count"], 3)
+        self.assertEqual(summary["corroborated"][0]["claim"], "Race on lock")
+        self.assertEqual(summary["corroborated"][0]["independent_families"], 2)
+        singleton_claims = [s["claim"] for s in summary["singletons"]]
+        self.assertEqual(singleton_claims[0], "Auth bypass")  # critical singleton ranked first & preserved!
+        self.assertIn("Leaked fd", singleton_claims)
+        self.assertIn("Typo in help", singleton_claims)
+        # Pairwise Jaccard across {claude, gemini, gpt}:
+        # claude={race, typo}, gpt={race, fd}, gemini={auth}
+        # J(claude, gpt) = 1/3 = 0.3333; J(claude, gemini) = 0; J(gemini, gpt) = 0 -> mean = 0.1111
+        pairs = {tuple(p["pair"]): p["jaccard"] for p in summary["pairwise_jaccard"]}
+        self.assertAlmostEqual(pairs[("claude", "gpt")], 1 / 3, places=4)
+        self.assertEqual(pairs[("claude", "gemini")], 0.0)
+        self.assertEqual(pairs[("gemini", "gpt")], 0.0)
+        self.assertAlmostEqual(summary["mean_jaccard"], (1 / 3) / 3, places=4)
+
+    def test_blind_manifest_hides_family_names_and_reveal_attributes_structured_findings(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            base = Path(tmp) / "run"
+            base.mkdir()
+            (base / "PACKET.md").write_text("# R\nProof target: evidence/t.txt\n", encoding="utf-8")
+            (base / "PROMPT.md").write_text("RESULT_REQUIRE: VERDICT\n", encoding="utf-8")
+            (base / "evidence").mkdir()
+            (base / "evidence" / "t.txt").write_text("TOK\n", encoding="utf-8")
+            contract = validate.preflight(base)
+            l1 = adapters.parse_lane("codex:gpt-6.2-sol:high")
+            l2 = adapters.parse_lane("claude:claude-opus-5-5:high")
+            r = files.Run(
+                base=base, lanes={l1.name: l1, l2.name: l2}, contract=contract,
+                web=False, idle=0, cap=None, mode="headless", orch="other",
+                started=files.now(), panes={}, herdr={}, blind=True,
+            )
+            for name in r.lanes:
+                r.lane_dir(name).mkdir(parents=True)
+            key = blind.create_key(base, r.lanes)
+            r.save()
+
+            # Per-lane deterministic order seed differs across lanes and stays stable.
+            s1 = blind.lane_order_seed(base, l1.name)
+            s2 = blind.lane_order_seed(base, l2.name)
+            self.assertIsNotNone(s1)
+            self.assertEqual(s1, blind.lane_order_seed(base, l1.name))
+            self.assertNotEqual(s1, s2)
+
+            ans1 = (
+                "### 1) VERDICT\nFound race.\n```xcheck-findings\n"
+                '[{"severity": "high", "location": "a.py:1", "claim": "Race condition"}]\n'
+                "```\nPROOF: TOK\nRESULT_COMPLETE\n"
+            )
+            ans2 = (
+                "### 1) VERDICT\nFound race + leak.\n```xcheck-findings\n"
+                '[{"severity": "high", "location": "a.py:1", "claim": "Race condition"}, '
+                '{"severity": "critical", "location": "b.py:2", "claim": "Secret leak"}]\n'
+                "```\nPROOF: TOK\nRESULT_COMPLETE\n"
+            )
+            for name, text in ((l1.name, ans1), (l2.name, ans2)):
+                reader = adapters.Reader(r.lane(name).kind, False)
+                reader.completed = True
+                reader.text = text
+                settlement.publish(r, name, reader, settlement.Outcome(started=time.time(), code=0))
+
+            manifest = blind.materialize(r)
+            manifest_raw = (blind.blind_dir(base) / "MANIFEST.json").read_text(encoding="utf-8")
+            manifest_md = (blind.blind_dir(base) / "MANIFEST.md").read_text(encoding="utf-8")
+            # Zero model/family/lane leakage before reveal!
+            for secret in (l1.name, l2.name, "gpt", "claude", "codex", "opus"):
+                self.assertNotIn(secret, manifest_raw.lower())
+                self.assertNotIn(secret, manifest_md.lower())
+            self.assertEqual(manifest["findings"]["corroborated_count"], 1)
+            self.assertEqual(manifest["findings"]["singleton_count"], 1)
+            self.assertEqual(manifest["findings"]["singletons"][0]["claim"], "Secret leak")
+            self.assertIn("Structured findings (singleton-preserving)", manifest_md)
+
+            # Reveal attributes real lanes & families cleanly.
+            rev_json = json.loads(blind.reveal(r, as_json=True))
+            self.assertEqual(rev_json["findings"]["corroborated_count"], 1)
+            self.assertEqual(rev_json["findings"]["singletons"][0]["reviewers"], [l2.name])
+            self.assertEqual(rev_json["findings"]["singletons"][0]["families"], ["claude"])
+            rev_md = blind.reveal(r, as_json=False)
+            self.assertIn("Structured findings (singleton-preserving)", rev_md)
+            self.assertIn(l2.name, rev_md)
+
+
 if __name__ == "__main__":
     unittest.main()

@@ -11,7 +11,7 @@ from .environment import lane_env
 CATALOG = "https://api.cline.bot/api/v1/ai/cline/recommended-models"
 DOCS = "https://docs.cline.bot/getting-started/free-models"
 DATA = Path.home() / ".cline/data"
-FLAGS = ("--json", "--provider", "--model", "--config", "--cwd", "--auto-approve", "--thinking", "--retries")
+FLAGS = ("--act", "--json", "--provider", "--model", "--config", "--cwd", "--auto-approve", "--thinking", "--retries")
 
 
 def installation() -> tuple[Path, Path]:
@@ -158,18 +158,28 @@ def launch(lane, work: Path, message: Path, log: Path):
     except (OSError, ValueError, KeyError, subprocess.SubprocessError) as error:
         raise adapters.Unavailable(f"inventory-unknown: Cline admission refused ({error})") from error
     config = log.parent / "cline-config"
-    config.mkdir(parents=True, exist_ok=True)
-    # ACP's inventory omits the dedicated free routes (3.0.74). The native
-    # headless command accepts their exact wire IDs without catalog fallback.
-    # Keep OAuth refresh in the original store; sessions/config are lane-local.
-    argv = [str(binary), "--json", "--provider", "cline", "--model", lane.model,
+    data = config / "data"
+    settings_dir = data / "settings"
+    settings_dir.mkdir(parents=True, exist_ok=True)
+    (settings_dir / "global-settings.json").write_text(
+        json.dumps({"autoUpdateEnabled": False, "telemetryOptOut": True}) + "\n",
+        encoding="utf-8",
+    )
+    # ACP's inventory omits the dedicated free routes. Native headless runs
+    # default to `yolo` mode on Cline >=3.0.76 (enabling `submit_and_exit` and
+    # wrapping run_result.text), so pass `--act` explicitly with auto-approve.
+    # `CLINE_SESSION_BACKEND_MODE=local` keeps the runtime in-process (holding
+    # xcheck's pool locks) without `--data-dir`, which overrides
+    # `CLINE_PROVIDER_SETTINGS_PATH` and breaks native OAuth refresh.
+    argv = [str(binary), "--act", "--json", "--provider", "cline", "--model", lane.model,
             "--cwd", str(work), "--config", str(config), "--auto-approve", "true", "--retries", "1"]
     if lane.effort:
         argv.extend(["--thinking", lane.effort])
     argv.extend(["--", message.read_text()])
     return adapters.Launch(argv, None, env_set={"XCHECK_ROOT": str(ROOT),
-        "CLINE_DATA_DIR": str(config / "data"),
-        "CLINE_PROVIDER_SETTINGS_PATH": str(DATA / "settings/providers.json")}, kind="cline")
+        "CLINE_DATA_DIR": str(data),
+        "CLINE_PROVIDER_SETTINGS_PATH": str(DATA / "settings/providers.json"),
+        "CLINE_SESSION_BACKEND_MODE": "local"}, kind="cline")
 
 
 def stderr_errors(reader, path: Path) -> None:

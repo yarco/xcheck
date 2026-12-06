@@ -3,9 +3,9 @@
 `devin models list --format json` reports the full client catalog including
 models a Free-tier account cannot run, and `devin acp --model <id>` silently
 falls back to `agent.model` or the account default instead of failing like the
-interactive CLI. Admission therefore checks both the catalog (and Free price
-when required) and a zero-turn `devin acp` initialize + session/new probe so an
-unavailable selector skips before any prompt or inference.
+interactive CLI. Admission therefore checks both the catalog and a zero-turn
+`devin acp` initialize + session/new probe so an unavailable selector skips
+before any prompt or inference.
 """
 from __future__ import annotations
 
@@ -53,14 +53,11 @@ def inventory() -> dict:
         return {}
 
 
-def model_problem(models: dict, model: str, *, require_free: bool) -> str | None:
+def model_problem(models: dict, model: str) -> str | None:
     if not models:
         return "inventory-unknown: could not read Devin's model catalog"
     if model not in models:
         return f"model-unavailable: Devin does not list {model}"
-    row = models[model]
-    if require_free and (row.get("cost_tier") != "Free" or row.get("cost_summary")):
-        return f"free-price-unconfirmed: Devin does not list {model} at zero price"
     return None
 
 
@@ -204,10 +201,10 @@ def _probe_failure(rpc: acp_probe.Probe, reply: acp_probe.Reply, timeout: float)
     return None, False, "inventory-unknown: devin acp model probe disconnected"
 
 
-def admission(lane: Lane, *, require_free: bool = False, models: dict | None = None) -> str | None:
+def admission(lane: Lane, *, models: dict | None = None) -> str | None:
     """Why this Devin lane cannot run as selected, before any prompt; None when it can."""
     catalog = inventory() if models is None else models
-    if problem := model_problem(catalog, lane.model, require_free=require_free):
+    if problem := model_problem(catalog, lane.model):
         return problem
     session, fallback_warned, problem = probe_session(lane.model)
     if problem:

@@ -1,0 +1,28 @@
+{
+  "thread_id": "thr_fixture_stub_01",
+  "run": {
+    "id": "run_fixture_stub_01",
+    "thread_id": "thr_fixture_stub_01",
+    "status": "completed",
+    "created_at": "2026-12-01T12:00:00.000000Z",
+    "started_at": "2026-12-01T12:00:00.500000Z",
+    "completed_at": "2026-12-01T12:02:00.000000Z",
+    "failed_at": null,
+    "cancelled_at": null,
+    "result": {
+      "available": true,
+      "url": "/api/public/v1/runs/run_fixture_stub_01/result"
+    },
+    "error": null
+  },
+  "result": {
+    "run_id": "run_fixture_stub_01",
+    "status": "completed",
+    "markdown": "See final message (full review printed there).",
+    "json": null,
+    "artifacts": [],
+    "metadata": {
+      "run_id": "run_fixture_stub_01"
+    }
+  }
+}

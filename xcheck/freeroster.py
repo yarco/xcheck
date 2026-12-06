@@ -41,7 +41,15 @@ def free_shaped(lane: Lane) -> bool:
         provider(lane) == "kilo" or lane.model.endswith((":free", "-free"))))
 
 
-def load(path: Path) -> tuple[tuple[Lane, ...], list[Lane]]:
+def is_deferred(lane: Lane, deferred: Sequence[Lane] | None = None) -> bool:
+    """True when a free offer is deliberately held out of automatic selection."""
+    from . import adapters
+
+    entries = adapters.DEFERRED if deferred is None else deferred
+    return any(lane.kind == item.kind and lane.model == item.model for item in entries)
+
+
+def load(path: Path, *, include_deferred: bool = False) -> tuple[tuple[Lane, ...], list[Lane]]:
     """Read one roster snapshot and return its declared lanes and eligible subset."""
     from .adapters import parse_free_lanes
 
@@ -67,13 +75,14 @@ def load(path: Path) -> tuple[tuple[Lane, ...], list[Lane]]:
             continue
         ping = record.get("last_ping")
         if ping == "listed; ping answered" or (ping is None and record.get("onboarded") == updated):
-            eligible.append(lane)
+            if include_deferred or not is_deferred(lane):
+                eligible.append(lane)
     return declared, eligible
 
 
 def default_pin_problem(lane: Lane, declared: Sequence[Lane]) -> str | None:
     """Identify recognized free defaults even if the pinned effort differs."""
-    if free_shaped(lane) or any(
+    if free_shaped(lane) or is_deferred(lane) or any(
         lane.kind == entry.kind and provider(lane) == provider(entry) and family(lane) == family(entry)
         for entry in declared
     ):

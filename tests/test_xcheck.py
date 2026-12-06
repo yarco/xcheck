@@ -969,7 +969,8 @@ class HerdrOwnership(unittest.TestCase):
 
     BINDING = {"pane_id": "caller", "socket_path": "/fixture/server.sock", "session": "verified",
                "terminal_id": "fixture-terminal"}
-    CONTEXT = {"pane": "caller", "socket": "/fixture/server.sock", "session": "verified"}
+    CONTEXT = {"pane": "caller", "socket": "/fixture/server.sock", "session": "verified",
+               "terminal_id": "fixture-terminal"}
 
     def probe(self, state="verified", code=0, binding=None, reason=None):
         body = {"state": state, "binding": self.BINDING if binding is None else binding}
@@ -1064,12 +1065,13 @@ class HerdrOwnership(unittest.TestCase):
 
     def test_runner_replaces_the_pane_shell_so_the_pane_closes_with_it(self):
         with patch.object(self.herdr, "_herdr", return_value={}) as call:
-            self.herdr._start("p2", "lane-a", lambda lane: f"runner {lane}", self.CONTEXT)
-        self.assertEqual(call.call_args_list[-1].args, ("pane", "run", "p2", "exec runner lane-a"))
-        self.assertFalse(hasattr(self.herdr, "close"))  # nothing closes a pane by id
+            warn = self.herdr._start("p2", "lane-a", lambda lane: f"runner {lane}", self.CONTEXT)
+        self.assertIsNone(warn)
+        self.assertEqual(call.call_args_list[0].args, ("pane", "run", "p2", "exec runner lane-a"))
+        self.assertEqual(call.call_args_list[1].args, ("pane", "rename", "p2", "xcheck:lane-a"))
+        self.assertFalse(hasattr(self.herdr, "close"))  # no unconstrained close-by-id API
 
-    def test_a_rejected_rename_settles_the_lane_as_definitely_unlaunched(self):
-        from xcheck import run as runmod
+    def test_a_rejected_cosmetic_rename_warns_without_aborting_launch(self):
         calls = []
 
         def fake(*args, **_):
@@ -1080,34 +1082,65 @@ class HerdrOwnership(unittest.TestCase):
 
         recorded = {}
         with patch.object(self.herdr, "_herdr", side_effect=fake):
+            warnings = self.herdr.place({"pane": "host"}, ["lane-a"], "/tmp/x",
+                                        lambda lane: f"runner {lane}",
+                                        lambda lane, pane: recorded.update({lane: pane}))
+        self.assertEqual(recorded, {"lane-a": "p9"})
+        self.assertEqual(len(warnings), 1)
+        self.assertIn("cosmetic pane rename failed", warnings[0])
+        run_idx = next(i for i, c in enumerate(calls) if c[:2] == ("pane", "run"))
+        ren_idx = next(i for i, c in enumerate(calls) if c[:2] == ("pane", "rename"))
+        self.assertLess(run_idx, ren_idx)
+
+    def test_a_phase1_split_failure_settles_created_lanes_as_definitely_unlaunched(self):
+        from xcheck import run as runmod
+        calls = []
+        split_count = 0
+
+        def fake(*args, **_):
+            nonlocal split_count
+            calls.append(args)
+            if args[:2] == ("pane", "split"):
+                split_count += 1
+                if split_count == 1:
+                    return {"pane": {"pane_id": "p9"}}
+                raise self.herdr.HerdrError("pane split denied")
+            return {}
+
+        recorded = {}
+        with patch.object(self.herdr, "_herdr", side_effect=fake):
             with self.assertRaises(self.herdr.HerdrPlacementError) as cm:
-                self.herdr.place({"pane": "host"}, ["lane-a"], "/tmp/x",
+                self.herdr.place({"pane": "host"}, ["lane-a", "lane-b"], "/tmp/x",
                                  lambda lane: f"runner {lane}",
                                  lambda lane, pane: recorded.update({lane: pane}))
-        self.assertEqual((cm.exception.lane, cm.exception.launched), ("lane-a", False))
+        self.assertEqual((cm.exception.lane, cm.exception.launched), ("lane-b", False))
+        self.assertEqual(cm.exception.unlaunched_lanes, ("lane-a",))
         self.assertEqual(recorded, {"lane-a": "p9"})  # pane id stays recorded for diagnosis
         self.assertFalse(any(c[:2] == ("pane", "run") for c in calls))  # never submitted
 
-        # No runner exists to write exit.json, so the supervisor settles it.
+        # No runner exists to write exit.json, so the supervisor settles unlaunched lanes.
         written = {}
 
         class FakeRun:
             panes = dict(recorded)
+            herdr = {}
 
             def lane_dir(self, name):
-                return Path(tmp)
+                p = Path(tmp) / name
+                p.mkdir(parents=True, exist_ok=True)
+                return p
 
             def save(self):
                 pass
 
         def fake_write(run, name, status, reason):
-            written.update(name=name, status=status, reason=reason)
+            written[name] = (status, reason)
 
         with tempfile.TemporaryDirectory() as tmp, patch.object(runmod, "_write_exit", side_effect=fake_write):
             runmod.settle_placement_failure(FakeRun(), cm.exception)
-        self.assertEqual(written["name"], "lane-a")
-        self.assertEqual(written["status"], "failed")
-        self.assertIn("before this lane started", written["reason"])
+        self.assertEqual(set(written), {"lane-a", "lane-b"})
+        self.assertEqual(written["lane-a"][0], "failed")
+        self.assertIn("before this lane started", written["lane-a"][1])
 
     def test_a_failed_pane_run_names_the_lane_but_stays_uncertain(self):
         def fake(*args, **_):
@@ -1162,6 +1195,11 @@ class Capacity(unittest.TestCase):
 
     def fixture(self, name):
         return json.loads((REPO / "tests" / "fixtures" / "capacity" / name).read_text())
+
+    def test_codex_closed_stream_is_not_a_meter_timeout(self):
+        from xcheck import capacity as c
+        with self.assertRaisesRegex(ValueError, "closed stdout before the rate-limit reply"):
+            c._rpc([sys.executable, "-c", "pass"], [], want=2)
 
     def test_captured_meters_parse_to_percent_left(self):
         from xcheck import capacity as c

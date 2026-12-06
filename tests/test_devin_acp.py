@@ -45,19 +45,20 @@ class Lanes(unittest.TestCase):
     xcheck = support.EndToEnd.xcheck
     second_base = support.EndToEnd.second_base
 
-    def test_default_devin_lane_checks_exact_free_price_before_inference(self):
-        peer = adapters.DEVIN_FREE_DEFAULT
-        config = self.root / "config.json"
-        config.write_text(json.dumps({"default_lanes": ["devin:swe-2-flash-medium"]}))
-        for offer, reason in (("free", ""), ("paid", "free-price-unconfirmed"),
+    def test_opt_in_devin_pin_checks_catalog_before_inference(self):
+        peer = adapters.Lane("devin", "swe-2-flash-medium")
+        self.assertIn(peer, adapters.PINNED_OPT_IN)
+        self.assertNotIn("devin", {lane.kind for lane in adapters.DEFAULT_ROSTER})
+        for offer, reason in (("paid", ""), ("free", ""),
                               ("unknown", "inventory-unknown"), ("absent", "model-unavailable")):
             with self.subTest(offer=offer):
                 base = self.second_base()
                 result = self.xcheck("run", "--base", str(base), "--orch", "codex",
+                                     "--lanes", "devin:swe-2-flash-medium",
                                      "--mode", "headless", "--skip-capacity",
-                                     env_extra={"XCHECK_CONFIG": str(config), "FAKE_DEVIN_OFFER": offer})
+                                     env_extra={"FAKE_DEVIN_OFFER": offer})
                 self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
-                self.assertEqual(json.loads((base / "run.json").read_text())["roster_free"], [peer.name])
+                self.assertEqual(json.loads((base / "run.json").read_text())["roster_free"], [])
                 lane = base / "lanes" / peer.name
                 row = json.loads((lane / "exit.json").read_text())
                 self.assertEqual(row["status"], "skipped" if reason else "done", row)

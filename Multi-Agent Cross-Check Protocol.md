@@ -5,7 +5,7 @@ tags: [multi-agent, cross-check, claude-code, codex, grok, agy, devin, acpx, her
 
 # Multi-Agent Cross-Check Protocol
 
-X-Check fans one immutable review packet out to **other** coding-agent CLIs as real processes, collects one answer file per lane, and leaves judgment to the orchestrating model. Codex, Claude and Cline run their own first-party headless streams and every other lane is an ACP session driven by acpx; one lane runner serves two placements: **headless** (child processes) and **Herdr** (one visible pane per lane, right of the orchestrator, showing that lane's stream).
+X-Check sends one immutable review packet to **other** coding agents, collects one answer file per lane, and leaves judgment to the orchestrating model. Codex, Claude and Cline use first-party headless streams; Viktor uses a cloud MCP endpoint; the remaining lanes use ACP through acpx. One lane runner serves two placements: **headless** (child processes) and **Herdr** (one visible pane per lane — a right-hand side column for up to three lanes or a dedicated tab grid for larger runs — showing that lane's stream).
 
 | Owner | Holds |
 |---|---|
@@ -25,9 +25,9 @@ The host must retain a wait or provide a verified completion callback to promise
 
 | Question | Authority and refresh rule |
 |---|---|
-| What is selected? | `adapters.py` defines defaults and the pinned opt-ins (Gemini 4 Hydrogen, Mistral Large 4, GLM 5.3 on Vibe); the local free roster supplies automatic OpenCode/Cline lanes when `free_lanes_per_provider` is set. `--add` appends explicit selectors; `BASE/run.json` records this run's exact selectors, efforts, `roster_default`, `roster_free` and settings. Default-roster edits are deliberate |
+| What is selected? | `adapters.py` defines defaults and the pinned opt-ins (Gemini 4 Hydrogen, Devin SWE-2 Flash Medium, Mistral Large 4, GLM 5.3 on Vibe); the local free roster supplies automatic OpenCode/Cline lanes when `free_lanes_per_provider` is set. `--add` appends explicit selectors; `BASE/run.json` records this run's exact selectors, efforts, `roster_default`, `roster_free` and settings. Default-roster edits are deliberate |
 | What can launch now? | Fresh native startup/model inventory and capacity checks under admission; failed reads mean unknown, not absent |
-| What is free now? | Provider prices and served IDs from `xcheck models`; the signed-in Devin catalog for Devin. No saved-price fallback. A free roster records dated lane-check results, never authoritative prices. Native client cache is advisory support metadata only |
+| What is free now? | Provider prices and served IDs from `xcheck models`. No saved-price fallback. A free roster records dated lane-check results, never authoritative prices. Native client cache is advisory support metadata only |
 | What did peers review? | `BASE/.packet`, captured at launch; later edits to inputs or reused lane workspaces cannot revise it |
 | Is a lane live or complete? | Kernel liveness locks and the authoritative lane `exit.json`; status is derived, and native progress, PIDs and pane text are diagnostic |
 | What did the review establish? | Settled native streams/results plus the host's premise checks in `CONSENSUS.md`; record scope, limitations and dated evidence |
@@ -46,7 +46,7 @@ xcheck run --base /tmp/agent-offload/<slug> --orch claude  # default roster minu
 
 1. **Stage** `BASE=/tmp/agent-offload/<slug>/` (Packet below). Stage and launch before loading unrelated material: every later return re-sends the whole context.
 2. **Record** BASE, roster and the exact command in the existing task tracker or chat before spending. `run.json` persists the settings; write no separate handoff for a run.
-3. **Announce & report default-roster problems immediately**: `Fan-out: N peers → <lanes>. Not peers: <harness> (<why>)`. Before or at launch, check `xcheck capacity` (auto-rotating Agy via `agy-rotate auto` if Agy is below reserve) and inspect `xcheck run`'s immediate `DEFAULT-ROSTER PROBLEM` admission output. If any default-roster lane (`codex-gpt-6.2-sol-high`, `claude-opus-5-5-high`, `grok-4.7-xhigh`, `agy-gemini-4-neon-high`, `devin-swe-2-flash-medium`, excluding the orchestrator) is `reserve-low`, `auth-required`, `capacity-unknown`, or fails at startup/admission, **tell the operator immediately at launch** with its exact cause and fix — never wait for the remaining lanes to finish before surfacing a broken default-roster lane.
+3. **Announce & report default-roster problems immediately**: `Fan-out: N peers → <lanes>. Not peers: <harness> (<why>)`. Before or at launch, check `xcheck capacity` (auto-rotating Agy via `agy-rotate auto` if Agy is below reserve) and inspect `xcheck run`'s immediate `DEFAULT-ROSTER PROBLEM` admission output. If any default-roster lane (`codex-gpt-6.2-sol-high`, `claude-opus-5-5-high`, `grok-4.7-xhigh`, `agy-gemini-4-neon-high`, excluding the orchestrator) is `reserve-low`, `auth-required`, `capacity-unknown`, or fails at startup/admission, **tell the operator immediately at launch** with its exact cause and fix — never wait for the remaining lanes to finish before surfacing a broken default-roster lane.
 4. **Run** without spending master-model turns: retain one blocking host operation or background job with a real completion callback. The local supervisor waits without inference. Do not schedule repeated short waits or model health prompts. Progress inspection may read only `xcheck activity` metadata; keep active findings, tool outputs and answer drafts unseen until settlement. Host notifications, repeated tool returns and large metadata outputs are not evidence of zero token use. A local wait invokes no model; subscription savings require a retained operation or verified completion callback without periodic model resumption.
 
    | Orchestrator | Form |
@@ -81,7 +81,6 @@ Exit codes: 0 every lane settled (read the table); 2 refused before any spend; 3
 | `claude-opus-5-5-high` | claude |
 | `grok-4.7-xhigh` | grok |
 | `agy-gemini-4-neon-high` | agy-gemini |
-| `devin-swe-2-flash-medium` | devin |
 
 The orchestrator's harness is excluded. `xcheck/adapters.py` owns default pins;
 `run.json` records exact selectors and efforts, not merely normalized lane names.
@@ -89,17 +88,15 @@ Check current native inventory and access: a pin is not an availability promise.
 An absent exact model skips before inference; an unreadable inventory is unknown.
 Never substitute a model, lower effort or enable a paid route to repair admission.
 
-The default Devin selector is `devin:swe-2-flash-medium`. Admission checks
-`devin models list --format json` (requiring Free pricing for the default lane)
-and runs a zero-turn `devin acp --model <pin>` probe so an unavailable model
-cannot silently fall back to another model. `doctor` uses the same check. See
-the [Devin model contract](docs/reference.md#devin).
-
-Gemini 4 Hydrogen (`--add agy:gemini-4-hydrogen:high`) and the two Mistral Vibe
-lanes (`--add vibe:mistral-large-4-0:high`, `--add vibe:zai-glm-5-3:high`) are
-pinned add-ons; other Devin models (such as `--add devin:swe-2-max` on a paid
-plan) remain explicit selectors checked by the same zero-turn ACP admission
-probe. **Optional Caffeine auto-router (OpenCode):** start it on demand with
+Devin is opt-in only (local `default_lanes` rejects every Devin selector).
+Gemini 4 Hydrogen (`--add agy:gemini-4-hydrogen:high`), Devin SWE-2 Flash Medium
+(`--add devin:swe-2-flash-medium`), and the two Mistral Vibe lanes
+(`--add vibe:mistral-large-4-0:high`, `--add vibe:zai-glm-5-3:high`) are pinned
+add-ons; other Devin models (such as `--add devin:swe-2-max` or `--add devin:swe-2-1-medium`
+on a paid plan) remain explicit selectors checked by the same catalog + zero-turn
+`devin acp --model <pin>` admission probe so an unavailable model cannot silently
+fall back to another model (`doctor` runs the same check; see the
+[Devin model contract](docs/reference.md#devin)). **Optional Caffeine auto-router (OpenCode):** start it on demand with
 `--add opencode:caffeine/router` (optional `:default`, `:low`, `:medium`, or
 `:high` effort; or standalone via `--lanes opencode:caffeine/router`). It stays
 optional (outside `default_lanes`), uses pool `opencode-caffeine` with no xcheck
@@ -124,8 +121,9 @@ the active Vibe account and draw on that account's plan usage; see the
 [Vibe contract](docs/reference.md#vibe). Gemini Neon, Carbon and Hydrogen
 draw from the same Gemini quota buckets. Set `free_lanes_per_provider` to draw up to
 that many OpenCode/Cline lanes per provider from the local roster's latest
-successful observations. The selector rotates choices per run and avoids
-model families already selected with `--add`. Each automatic lane needs
+successful observations. Offers in `adapters.DEFERRED` are held out of automatic
+selection while remaining selectable with `--add` or `--lanes`. The selector
+rotates choices per run and avoids model families already selected with `--add`. Each automatic lane needs
 current zero-price confirmation before inference. Keep rotating OpenCode and Cline offers out of `default_lanes`.
 Both default runs and `doctor` reject those pins. See the [selection rule](docs/local-integration.md). Live
 `xcheck models` discovery checks provider-owned prices and served IDs without
@@ -153,7 +151,7 @@ See [provider and optional-roster contracts](docs/reference.md#additional-free-p
 
 ## Routine review planning and qualification
 
-A routine code review uses Codex, Claude, Grok, Gemini 4 Neon at High and Devin SWE-2 Flash at Medium, excluding its orchestrator. Devin admission checks model pricing. xcheck does not read Devin quota. Keep all supported adapters and the free roster available; routine roster membership is a review-quality decision, separate from endpoint availability. Use a small selection of qualified free models that fit the task. Automatic selection applies the local provider cap to each default run. Stage the complete relevant files, focused delta and existing test results; use packet mode when no current external evidence is needed, and ask for targeted checks only. One review prompt can cause many inference requests as the agent reads and uses tools; a successful maintenance ping does not reserve capacity for that review. A model-specific 429 is a coverage gap for that lane, not evidence that every OpenCode model should be dropped. Preserve each selected model's pinned/default effort; do not lower it to repair output formatting.
+A routine code review uses Codex, Claude, Grok and Gemini 4 Neon at High, excluding its orchestrator. Devin is opt-in and draws from the signed-in Devin plan's quota; xcheck does not read Devin quota. Keep all supported adapters and the free roster available; routine roster membership is a review-quality decision, separate from endpoint availability. Use a small selection of qualified free models that fit the task. Automatic selection applies the local provider cap to each default run. Stage the complete relevant files, focused delta and existing test results; use packet mode when no current external evidence is needed, and ask for targeted checks only. One review prompt can cause many inference requests as the agent reads and uses tools; a successful maintenance ping does not reserve capacity for that review. A model-specific 429 is a coverage gap for that lane, not evidence that every OpenCode model should be dropped. Preserve each selected model's pinned/default effort; do not lower it to repair output formatting.
 
 Run the required suite once on the capable host and stage its exact command, result and environment limitations with the complete source. Peers review the focused delta and relevant contracts, with the whole tree available. A peer may run a targeted reproduction for a concrete finding. It must not repeatedly run the full suite, repair its sandbox, or edit the reviewed implementation. An environment-blocked check is a limitation, not a code defect; record it and finish the review. A comprehensive scope is an explicit task choice, not a reason to keep investigating after the requested evidence is established.
 
@@ -239,7 +237,8 @@ See [placement, stream correlation and recovery details](docs/reference.md#place
 
 ## Capacity
 
-Codex, Claude, Grok and Agy have non-inference meters. Each lane reads its meter
+Codex, Grok and Agy have non-inference meters. Claude’s meter uses one small
+inference turn, including when invoked by `xcheck capacity`. Each metered lane reads its meter
 under pool custody immediately before spend. Admission requires more than 10%
 remaining, or `min(90, 5 + 5n)%` for `n` occupied Agy permits observed at
 admission across all runs. A failed read is `capacity-unknown`; rejected login
@@ -248,17 +247,14 @@ review inference, with no fallback meter. Devin, OpenCode, Cline, Vibe and Vikto
 protocol quota meter; a concurrency limit does not establish available allowance.
 A reading cannot guarantee later provider access.
 
-Only a configured local helper may rotate Agy accounts or complete attended
-Claude sign-in. Claude may first make one bounded native, non-inference refresh
-while retaining its permit and the authentication lock; recovery continues the
-same pending admission, never retries a reviewer turn. Diagnostic commands,
-forced lanes and `--skip-capacity` do not recover authentication. Do not hand-roll
-OAuth, force authentication failures, log out a working session or switch to API
-billing.
+Only a configured local helper may rotate Agy accounts on a low reserve. Claude
+uses xcheck’s own long-lived subscription token. If it is missing or refused,
+the operator must replace it; xcheck never refreshes it or starts a login.
+Diagnostic commands, forced lanes and `--skip-capacity` do not recover authentication.
 
 Use `xcheck capacity` for diagnostics. Report failed admission and its remedy;
 use a fresh BASE after repairing the cause. [Meter, throttle and authentication
-contracts](docs/reference.md#capacity) document the native reads, recovery bounds,
+contracts](docs/reference.md#capacity) document the native reads, probe limits,
 locked-Keychain handling and explicitly supplied usage readings.
 
 ## Locking and liveness
@@ -372,11 +368,13 @@ legacy workaround simply because another adapter once needed it.
 1. **Phase 1 — Blind adjudication (default multi-lane runs):** Re-read `STATUS.json` (for non-answering coverage gaps) and read ONLY `BASE/blind/MANIFEST.json` and every `BASE/blind/r-*.md` (`invalid` ones included); do not inspect `BASE/.blind-key.json`, `BASE/lanes/`, or `BASE/run.json` before reveal. Check every concrete claim's premises (step 2) and write `BASE/ADJUDICATION.blind.md` recording confirmed / rejected / uncertain rulings and repair choices for every manifest `blind_id`. (For single-lane or `--no-blind` runs, read `STATUS.json` and every `RESULT-*.md` directly.) A truncated draft (`lanes/<lane>/draft.md` or `RESULT-<lane>.md`) is a lead only; never manufacture a peer's final position from it.
 2. Check each concrete claim's **premises** against the real tree before its reasoning. A reviewer can fail at the premise: it can reject a correct fix because it misread code it was shown. Absence-of-code, wrong-path and packet-claim findings are packet suspects: open the real file first. A finding is rejected as wrong only on an observation that contradicts its premise or mechanism (a file and line, a run, a live read), never on argument; without one it is uncertain. The orchestrator usually wrote what is under review, so it is the one judge no label can blind, and it favours its own work most where it is unsure; this rule turns that unsureness into an uncertain row instead of a rejection. Out-of-scope findings follow the admission rule.
 3. Never tally reviewers. Agreement counts only when premises were derived independently; same-family lanes are correlated (in blind mode, `MANIFEST` marks shared families with an opaque `group` tag; treat shared-group agreement as one signal). Volume is not quality, and a small delta is no reason to drop the expensive lane.
-4. Judge proposed repairs separately from diagnoses. Compare designs against the frozen requirements and, when grounded in the evidence, the same follow-up scenario. Apply newly learned requirements to every design. Check the steps, owners and dependencies that drive the claimed maintenance cost. If that cost depends on an unsupported assumption about a future change or the applicable contract, record the finding as uncertain and defer the repair.
+4. Judge proposed repairs separately from diagnoses. Compare designs against the frozen requirements and, when grounded in the evidence, the same follow-up scenario. Apply a newly identified constraint to every design only if it follows from the task or an existing contract the change must preserve. Check the steps, owners and dependencies that drive the claimed maintenance cost. If that cost depends on an unsupported assumption about a future change or the applicable contract, record the finding as uncertain and defer the repair.
 5. **Phase 2 — Reveal and write `CONSENSUS.md`:** On blind runs, run `xcheck status --base BASE --reveal --adjudication BASE/ADJUDICATION.blind.md` after committing Phase-1 rulings. Preserve observation-backed factual rulings (never reopen or downgrade a confirmed finding because the revealed lane is smaller, cheaper, or free), inspect any `lanes/<lane>/draft.md` leads, mark same-family correlation across all agreement clusters (confirmed and uncertain alike), and report every `invalid` lane and policy/MCP diagnostic revealed to the operator. Write `CONSENSUS.md`: one decision line; a confirmed / rejected / uncertain table with lane provenance; for each confirmed finding the selected repair, its verification, and why the host chose it when it differs from the peer's; lanes with no usable answer, never counted as disagreement. Uncertain is a finished ruling, not an undecided one: list every uncertain row for the operator in the next chat message. If no peer produced substantive evidence, say the review is unverified and why; relaunching an unchanged packet is not progress.
 6. For a behavior fix, show a check that fails before the fix and passes after. For a behavior-preserving repair, verify that it removes the cited work or drift risk. If the finding relies on a follow-up, retrace it after the edit. Run the relevant existing checks for each affected requirement, including side effects. When the contract depends on prior values or unchanged inputs, capture those values before the operation and use them to check the results. For stored state, check that omission preserves the last value unless the contract explicitly calls for deletion. Use a targeted check if existing coverage misses behavior the repair could affect. Add or extend a test only for a regression on a supported contract that the suite would otherwise miss. Two checks that observe the same behavior under the same conditions count as one signal. Record any verification gaps. Use a fresh peer round only when an admitted finding or uncertain contract requires independent evidence that local checks cannot provide. Scope it to the delta and the contracts it touches, with the decision lineage staged. Stop when no admitted finding remains.
 
-**Admission rule.** Admit a behavior finding when its failure has happened or is likely within scope. Admit an in-scope maintainability finding when the real tree shows avoidable work or a concrete risk of drift. Cite the duplication, dependency or other source of that cost and the scenario if the finding depends on one. Record the evidence in `CONSENSUS.md`. Prefer the smallest repair that reduces the cost and preserves required behavior. Each added mechanism, comment or test needs a purpose that existing code, documentation or coverage cannot already serve. Keep arguments written to head off a finding out of the source and the packet's task description. A real but out-of-scope finding earns one line in Current limits. Record rejected proposals with their reasons and use the uncertain ruling when evidence is missing.
+**Admission rule (host only).** Reviewers may flag issues beyond the task. When deciding what to act on, the host uses the operator's original request: does the finding affect the requested outcome or a contract the change must preserve? If not, give a concrete issue one non-blocking line under *Current limits* in `CONSENSUS.md`. Even unanimous feedback does not authorize the host to delay completion, implement extra work, or start another round for it. Only the operator can expand the task.
+
+Admit a behavior finding when its failure has happened or is likely within scope. Admit an in-scope maintainability finding when the real tree shows avoidable work or a concrete risk of drift. Cite the duplication, dependency or other source of that cost and the scenario if the finding depends on one. Record the evidence in `CONSENSUS.md`. Prefer the smallest repair that reduces the cost and preserves required behavior. Each added mechanism, comment or test needs a purpose that existing code, documentation or coverage cannot already serve. Keep arguments written to head off a finding out of the source and the packet's task description. Record rejected proposals with their reasons and use the uncertain ruling when evidence is missing.
 
 Before consolidating a mechanism, identify its requirement, motivating failure, current owner, regression evidence and retirement condition. Preserve operational nuance even when replacing its implementation. Historical rejected proposals are conditional on their stated premises; refresh them when native capabilities or authentication custody change. The [architecture contracts](docs/architecture.md#requirements-preserved-through-consolidation) provide the lifecycle map.
 

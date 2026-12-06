@@ -57,10 +57,14 @@ class ExactListedModels(unittest.TestCase):
         self.assertEqual(code, 1, text)
         self.assertIn('grok model grok-4.7 NOT in', text)
 
-    def test_accepts_exact_grok_row_and_free_devin_pin(self):
-        code, text = self.doctor('Default model: grok-4.7\n  * grok-4.7 (default)\n', support.devin_catalog())
+    def test_accepts_exact_grok_row_and_opt_in_devin_pin(self):
+        paid_catalog = support.devin_catalog(
+            {"model_uid": "swe-2-flash-medium", "cost_tier": "Low cost", "cost_summary": "$0.1 / 1M Input"},
+            {"model_uid": "swe-2-max"},
+        )
+        code, text = self.doctor('Default model: grok-4.7\n  * grok-4.7 (default)\n', paid_catalog)
         self.assertEqual(code, 0, text)
-        self.assertIn('devin model swe-2-flash-medium: listed as Free and offered by devin acp', text)
+        self.assertIn('devin model swe-2-flash-medium: offered by devin acp', text)
 
     def test_rejects_devin_pin_when_acp_falls_back_to_another_model(self):
         grok = '  * grok-4.7 (default)\n'
@@ -71,16 +75,15 @@ class ExactListedModels(unittest.TestCase):
         self.assertEqual(code, 1, text)
         self.assertIn('FAIL devin model swe-2-flash-medium: model-unavailable', text)
 
-    def test_rejects_missing_or_unconfirmed_free_devin_pin(self):
+    def test_rejects_missing_or_unreadable_devin_pin(self):
         grok = '  * grok-4.7 (default)\n'
-        for row, reason in (
-            ({"model_uid": "swe-2-flash-medium-preview", "cost_tier": "Free"}, "model-unavailable"),
-            ({"model_uid": "swe-2-flash-medium"}, "free-price-unconfirmed"),
-            ({"model_uid": "swe-2-flash-medium", "cost_tier": "Free",
-              "cost_summary": "$0.50 / 1M Output"}, "free-price-unconfirmed"),
+        for catalog, reason in (
+            (support.devin_catalog({"model_uid": "swe-2-max"},
+                                   {"model_uid": "swe-2-flash-medium-preview"}), "model-unavailable"),
+            ("not-json", "inventory-unknown"),
         ):
-            with self.subTest(row=row):
-                code, text = self.doctor(grok, support.devin_catalog({"model_uid": "swe-2-max"}, row))
+            with self.subTest(reason=reason):
+                code, text = self.doctor(grok, catalog)
                 self.assertEqual(code, 1, text)
                 self.assertIn(f"FAIL devin model swe-2-flash-medium: {reason}", text)
 

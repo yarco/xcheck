@@ -3,6 +3,7 @@
 import json
 import os
 import stat
+import subprocess
 import sys
 import tempfile
 import unittest
@@ -110,6 +111,19 @@ class AgyEgressIntegration(unittest.TestCase):
             argv = capacity._agy_argv(["-p", "/usage"])
         self.assertEqual(argv[:7], [str(helper), "exec", "--mode", "strict", "--live-cli", "--seatbelt", "--"])
         self.assertEqual(argv[-2:], ["-p", "/usage"])
+
+    def test_unverified_cli_version_never_runs_usage(self):
+        lane = adapters.Lane("agy", "gemini-4-neon")
+        for code, output, reason in ((71, "1.5.24", "exit 71"),
+                                     (0, "build 2026 error 12 line 4", "unrecognized"),
+                                     (0, "1.1.10", "predates")):
+            with self.subTest(code=code, output=output), patch.object(
+                capacity.subprocess, "run", return_value=subprocess.CompletedProcess([], code, output, "")
+            ) as probe:
+                reading = capacity.read(lane)
+                self.assertEqual(reading.status, "capacity-unknown")
+                self.assertIn(reason, reading.note)
+                probe.assert_called_once()
 
     def test_inventory_applies_egress_proxy_and_seatbelt(self):
         helper = self.make_helper()

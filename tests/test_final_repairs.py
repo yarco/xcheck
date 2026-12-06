@@ -116,6 +116,13 @@ class FinalLifecycleRepairs(unittest.TestCase):
 
     def test_dead_opencode_stream_runner_is_stopped_on_reattach(self):
         lane_dir = self.launch_detached(mode='hang')
+        # Wait for the ACP handshake to finish before SIGKILLing the runner so
+        # the fake acpx is blocked inside the hanging turn rather than hitting
+        # BrokenPipeError while forwarding initialize/session/new responses.
+        until = time.monotonic() + 5
+        stream = lane_dir / 'stream.jsonl'
+        while time.monotonic() < until and not (stream.exists() and '"sessionId"' in stream.read_text()):
+            time.sleep(0.05)
         pids = json.loads((lane_dir / 'pids.json').read_text())
         self.addCleanup(files.end_group, pids['harness'])
         os.kill(int((self.base / 'supervisor.pid').read_text()), signal.SIGKILL)

@@ -76,6 +76,11 @@ class ClaudeMeter(unittest.TestCase):
                                   "result": "Not logged in · Please run /login"}, returncode=1)
         self.assertEqual(result.status, "auth-required", result)
 
+    def test_refused_token_overrides_an_earlier_quota_event(self):
+        result, _ = self.reading(self.limits(0.1), {"type": "result", "is_error": True,
+                                                     "result": "Failed to authenticate: 401"}, returncode=1)
+        self.assertEqual(result.status, "auth-required", result)
+
     def test_a_rejected_unlisted_limit_leaves_nothing(self):
         event = self.limits(0.1)
         event["rate_limit_info"].update(status="rejected", rateLimitType="seven_day_opus")
@@ -475,6 +480,16 @@ class RosterMarks(unittest.TestCase):
         self.assertEqual(gap["marks"]["opencode:opencode/held"], "deferred")
         self.assertEqual(gap["marks"]["opencode:opencode/fresh"], "--add")
         self.assertEqual(gap["marks"]["opencode:opencode/new-client"], "needs-client-setup")
+        # Deferred wins over pinned when the external free roster still lists a deferred offer,
+        # while a gone deferred pin still surfaces in `missing`.
+        both = models.classify_roster(self.report(rows), [*pins, *deferred], deferred)
+        self.assertEqual(both["marks"]["opencode:opencode/held"], "deferred")
+        self.assertEqual(both["missing"], ["opencode:opencode/gone"])
+        gone_both = models.classify_roster(
+            self.report(rows, providers={"opencode": {"status": "ok", "rows": [{"model": "kept", "free": True}]}}),
+            [*pins, *deferred], deferred,
+        )
+        self.assertEqual(gone_both["missing"], ["opencode:opencode/gone", "opencode:opencode/held"])
         self.assertEqual(gap["missing"], ["opencode:opencode/gone"])
         # A client-metadata warning is not a provider read failure: a `gone`
         # verdict still prints, because only the provider read decides it.
@@ -796,6 +811,7 @@ class FreeRoster(unittest.TestCase):
     def test_opt_in_is_the_hand_pins_plus_the_roster_file(self):
         self.assertEqual(adapters.PINNED_OPT_IN,
                          (adapters.Lane("agy", "gemini-4-hydrogen", "high"),
+                          adapters.Lane("devin", "swe-2-flash-medium"),
                           adapters.Lane("vibe", "mistral-large-4-0", "high"), adapters.Lane("vibe", "zai-glm-5-3", "high")))
         n = len(adapters.PINNED_OPT_IN)
         self.assertEqual(adapters.OPT_IN[:n], adapters.PINNED_OPT_IN)

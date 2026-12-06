@@ -23,7 +23,7 @@ import shutil
 
 from . import activity, adapters, blind, capacity, grok, pools, settlement
 from .view import Pane, header as pane_header
-from .environment import lane_env
+from .environment import lane_env, scrub_runner_env
 from .files import ROOT, Run, atomic_write, defer_stop, end_group, hold_life, now, signal_group
 
 LINGER = 3  # seconds a finished Herdr pane stays visible
@@ -79,7 +79,17 @@ def run_lane(base: Path, name: str) -> int:
     outcome = settlement.Outcome(directory=d)
     _alive = hold_life(d / "alive", wait=True)
     try:  # exit.json already under the lock: cancelled before this runner started
-        code = 0 if (d / "exit.json").exists() else _run_lane(run, name, outcome)
+        scrub_runner_env(run.lane(name))
+        if (d / "exit.json").exists():
+            code = 0
+        else:
+            atomic_write(d / "launched.json", json.dumps({
+                "lane": name,
+                "pid": os.getpid(),
+                "started_at": now(),
+                "monotonic": round(time.monotonic(), 3),
+            }))
+            code = _run_lane(run, name, outcome)
     except _Stop as stop:  # a signal outside the guarded spans still ends with a record
         code = 130
         with _settling(d):
@@ -159,7 +169,7 @@ def _run_lane(run: Run, name: str, outcome: settlement.Outcome) -> int:
         if lane.kind == "devin":
             from . import devin
             atomic_write(d / "phase.json", json.dumps(dict(phase="checking_models")))
-            if problem := devin.admission(lane, require_free=name in run.roster_free):
+            if problem := devin.admission(lane):
                 return finish("skipped", problem)
         if lane.kind == "agy":
             # Keep the zero-turn server probe under the Gemini pool. Check
@@ -212,7 +222,11 @@ def _run_lane(run: Run, name: str, outcome: settlement.Outcome) -> int:
             if problem := models.roster_price_problem(lane):
                 return finish("skipped", problem)
         try:
-            spec = adapters.launch(lane, work, message, log, run.web, run.store(name))
+            order_seed = blind.lane_order_seed(run.base, name) if run.blind else None
+            if order_seed is not None:
+                spec = adapters.launch(lane, work, message, log, run.web, run.store(name), order_seed=order_seed)
+            else:
+                spec = adapters.launch(lane, work, message, log, run.web, run.store(name))
         except adapters.Unavailable as e:
             return finish("skipped", str(e))
         outcome.diagnostics.extend(spec.diagnostics)

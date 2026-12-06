@@ -644,10 +644,10 @@ def classify_roster(report: dict, pins, deferred) -> dict:
         selector = row["selector"]
         if row.get("state") != "ready":
             marks[selector] = row["state"]
-        elif selector in pin_set:
-            marks[selector] = "pinned"
         elif selector in deferred_set:
             marks[selector] = "deferred"
+        elif selector in pin_set:
+            marks[selector] = "pinned"
         else:
             marks[selector] = "--add"
     verdicts = pin_status(report, pins)

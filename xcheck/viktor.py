@@ -57,6 +57,14 @@ MAX_TRANSIENT_WAIT_ERRORS = 3
 NON_TERMINAL_STATUSES = frozenset({"queued", "in_progress", "pending", "running"})
 TERMINAL_ERROR_STATUSES = frozenset({"failed", "cancelled", "timed_out", "requires_action"})
 
+DELIVERY_REMINDER = (
+    "Viktor delivery reminder: put the complete review verbatim (all required headings, "
+    "the PROOF line, and RESULT_COMPLETE or RESULT_INVALID) directly in the markdown body "
+    "of your Viktor final response/result tool call. That call ends the run immediately "
+    "with no post-tool assistant message; never pass a placeholder like 'See final message' "
+    "or deliver only an artifact file, even if PROMPT.md says 'after all tools'."
+)
+
 BIN = Path(__file__).resolve().parent.parent / "bin" / "xcheck"
 
 _SECRET_RE = re.compile(
@@ -553,13 +561,26 @@ def _proof_target_from_packet(packet_text: str) -> str | None:
     return None
 
 
-def package_packet(work: Path, preamble: str, *, max_chars: int = MAX_MESSAGE_CHARS) -> str:
+def package_packet(work: Path, preamble: str | None = None, *,
+                   web: bool = True, blind: bool = True,
+                   max_chars: int = MAX_MESSAGE_CHARS,
+                   order_seed: str | None = None) -> str:
     """Package the immutable staged workspace into a single Viktor message.
 
     Preserves PACKET.md, PROMPT.md and all evidence/ files verbatim with exact
-    relative paths. Orders the proof target last. Fails closed on symlinks,
-    non-UTF-8 files, or payloads exceeding Viktor's 100k-char message limit.
+    relative paths. When `order_seed` is provided (e.g. a deterministic per-lane
+    blind seed), deterministically permutes non-proof-target `evidence/` files to
+    mitigate document-order position bias without mutating `.packet/`. Orders the
+    proof target last inside the staged block and appends `DELIVERY_REMINDER`
+    after it so `PROMPT.md`'s local-CLI "after all tools" wording cannot trick
+    Viktor into submitting a stub. When `preamble` is omitted, uses
+    `run._message(web, "viktor", blind=blind)` so preflight size checks match
+    the actual Viktor runtime preamble. Fails closed on symlinks, non-UTF-8
+    files, or payloads exceeding Viktor's 100k-char limit.
     """
+    if preamble is None:
+        from . import run as run_mod
+        preamble = run_mod._message(web, "viktor", blind=blind)
     packet_path = work / "PACKET.md"
     prompt_path = work / "PROMPT.md"
     for req in (packet_path, prompt_path):
@@ -598,7 +619,12 @@ def package_packet(work: Path, preamble: str, *, max_chars: int = MAX_MESSAGE_CH
         # Preserve the "proof target staged last" invariant in the packaged stream.
         rest = [item for item in evidence_files if item[0] != proof_target]
         tail = [item for item in evidence_files if item[0] == proof_target]
-        evidence_files = [*rest, *tail]
+    else:
+        rest = list(evidence_files)
+        tail = []
+    if order_seed:
+        rest.sort(key=lambda item: hashlib.sha256(f"{order_seed}\0{item[0]}".encode("utf-8")).hexdigest())
+    evidence_files = [*rest, *tail]
 
     all_files = [("PACKET.md", packet_text), ("PROMPT.md", prompt_text), *evidence_files]
     parts = [
@@ -614,20 +640,23 @@ def package_packet(work: Path, preamble: str, *, max_chars: int = MAX_MESSAGE_CH
         body = content[:-1] if content.endswith("\n") else content
         parts.extend([f"=== FILE: {rel} ===", fence, body, fence, ""])
     parts.append("--- END OF STAGED PACKET FILES ---")
+    parts.append("")
+    parts.append(DELIVERY_REMINDER)
     packaged = "\n".join(parts) + "\n"
     if len(packaged) > max_chars:
         raise PayloadTooLarge(len(packaged), max_chars)
     return packaged
 
 
-def launch(lane: Lane, work: Path, message: Path, log: Path, web: bool) -> Launch:
+def launch(lane: Lane, work: Path, message: Path, log: Path, web: bool, *,
+           order_seed: str | None = None) -> Launch:
     """Build the subprocess launch spec for a Viktor lane after packet staging."""
     from .adapters import Unavailable
     if lane.model not in SPEEDS:
         raise Unavailable(f"startup-unavailable: invalid viktor selector {lane.model!r}; use smarter or faster")
     try:
         preamble = message.read_text(encoding="utf-8")
-        packaged = package_packet(work, preamble)
+        packaged = package_packet(work, preamble, order_seed=order_seed)
     except PayloadTooLarge as exc:
         raise Unavailable(str(exc)) from None
     except (OSError, ValueError) as exc:
@@ -857,11 +886,21 @@ def exec_lane(speed: str, payload_path: Path, idempotency_key: str, log_path: Pa
                                 time.sleep(1.5)
                                 continue
                             raise
-                if not text.strip() and artifacts:
-                    msg = (
-                        f"Viktor completed with artifact file(s) only ({', '.join(artifacts[:4])}) "
-                        "and no final markdown answer"
-                    )
+                        except TransportError as exc:
+                            if exc.retryable and fetch_try < 2:
+                                backoff = exc.retry_after if exc.retry_after is not None else 2.0 * (fetch_try + 1)
+                                _log(log_path, f"transient get_run_result error #{fetch_try + 1} on run={run_id}: {exc}")
+                                time.sleep(min(15.0, max(0.5, backoff)))
+                                continue
+                            raise
+                if not text.strip():
+                    if artifacts:
+                        msg = (
+                            f"Viktor completed with artifact file(s) only ({', '.join(artifacts[:4])}) "
+                            "and no final markdown answer"
+                        )
+                    else:
+                        msg = "Viktor completed with no final markdown answer"
                     _log(log_path, f"run={run_id} failed: {msg}")
                     _emit({"type": "viktor.error", "run_id": run_id, "status": "completed", "message": msg})
                     return 1

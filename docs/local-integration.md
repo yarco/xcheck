@@ -25,7 +25,7 @@ Optional `~/.config/xcheck/config.json` is read at each command invocation. `XCH
 }
 ```
 
-All keys are optional. Path values must be absolute or start with `~/`; a helper is an executable path, not a shell command. Lane selectors use the ordinary parser; duplicate normalized names and empty lists are refused. `devin:swe-2-flash-medium` is the Devin selector accepted in `default_lanes` and requires a current Free listing at admission. Select other Devin models explicitly with `--add` or `--lanes`. An explicit `--lanes` replaces the configured default roster for that run; `--orch` exclusion still applies. `--add` appends normally. The selected lanes/efforts are frozen in `run.json`. Do not change local integration settings while a run is active.
+All keys are optional. Path values must be absolute or start with `~/`; a helper is an executable path, not a shell command. Lane selectors use the ordinary parser; duplicate normalized names and empty lists are refused. Devin is opt-in: `default_lanes` rejects Devin selectors; select Devin explicitly with `--add` (for example `--add devin:swe-2-flash-medium`) or `--lanes`. An explicit `--lanes` replaces the configured default roster for that run; `--orch` exclusion still applies. `--add` appends normally. The selected lanes/efforts are frozen in `run.json`. Do not change local integration settings while a run is active.
 
 `pool_concurrency` optionally maps pool names to positive integer lane limits,
 for example `{"grok": 3, "claude": 2}`. Omitted pools allow two simultaneous
@@ -54,8 +54,10 @@ provider in a run without `--lanes`. The default is `0`. Selection reads one
 snapshot at launch and requires a ready entry in `client_readiness.states` and a
 matching record in `models`. The record must have zero `ping_strikes` and a
 `last_probe_at` matching `updated_at`, plus an answered `last_ping` or first
-qualification (`onboarded`) in that refresh. A file with only the `lanes` array
-still supplies explicit roster suggestions.
+qualification (`onboarded`) in that refresh. Offers listed in `adapters.DEFERRED`
+are excluded from automatic eligibility while remaining selectable with `--add`
+or `--lanes`. A file with only the `lanes` array still supplies explicit roster
+suggestions.
 
 Selection gives each provider a slot before offering it a second and
 rotates candidate order using the canonical run path. Maximum matching fills as
@@ -66,12 +68,15 @@ automatic selection. The exact selectors, default-roster lane names (`roster_def
 (`roster_free`) are frozen in `run.json`.
 
 Keep free offers out of `default_lanes`. Default runs and `doctor` reject
-recognizable free selectors and pins present in the current free roster.
-`doctor` reports eligible counts and fails when automatic selection is enabled
-but the file supplies no eligible lanes. Price admission uses current
-provider-owned metadata. An automatic lane whose zero-price offer cannot be
-confirmed skips before inference. The qualification roster does not establish
-current price, local account capacity, or review quality.
+recognizable free selectors, deferred offers and pins present in the current
+free roster. `doctor` reports eligible and deferred counts, warns (exit 0) when
+automatic selection is enabled and every latest-refresh ready offer is
+deliberately deferred, keeps deferred pin availability checks advisory (while
+CLI/auth failures remain fatal), and fails when the file supplies no ready
+lanes at all. Price admission uses current provider-owned metadata. An
+automatic lane whose zero-price offer cannot be confirmed skips before
+inference. The qualification roster does not establish current price, local
+account capacity, or review quality.
 
 `agy_rotate_command` names an optional executable that owns the operator's Antigravity accounts. When a run reads any selected, non-forced Agy lane below its reserve, the supervisor calls it once, before any lane is admitted, as `<cmd> auto --need <bucket,…> --above <pct>`. The needed buckets are the union over every selected Agy lane (Argon's weekly bucket plus the Gemini 5 h and weekly buckets that Neon, Carbon and Hydrogen share), and the threshold is the run's Agy reserve. The command keeps the current account when it already covers them, otherwise switches the whole account. It receives buckets, not models, so a helper that serves Neon, Hydrogen or Argon lanes must itself qualify only accounts that advertise them (see the [reference](reference.md#capacity)); lane admission re-verifies each model and level after any rotation. The switch covers both logins: the ACP server's Keychain login and the `agy` CLI login that answers `/usage` must change together. Exit 0 means a qualifying account is current. Its exit status and last output lines go to `BASE/agy-rotation.json`. Each lane still reads its own pool at admission, so a rotation that failed, found no account, or was refused because another run's Agy lane held the pool leaves the ordinary `reserve-low` skip. `--skip-capacity` never rotates. Without the key nothing rotates.
 
@@ -107,7 +112,7 @@ A verified binding must have this shape, with identities established from curren
 }
 ```
 
-Exit 0 is required for a verified result. Other states/exit codes, missing fields, malformed output or a helper timeout cannot establish identity. xcheck then reads that exact socket/session/pane's layout and requires at least 176×14. Auto mode falls back to headless; explicit Herdr mode refuses with the observed reason.
+Exit 0 is required for a verified result. Other states/exit codes, missing fields, malformed output or a helper timeout cannot establish identity. xcheck then reads that exact socket/session/pane's layout and requires at least 176×14 plus readable cells for the selected lane count (a right-hand side column of `>= 66×12` for up to 3 lanes, or a dedicated tab grid of `<= 3` rows with cells `>= 72×12`). Auto mode falls back to headless; explicit Herdr mode refuses with the observed reason.
 
 The adapter owns identity verification. A static JSON script is not a valid live verifier. Do not infer identity from focus, titles, cwd, an inherited `HERDR_ENV=1`, or a root session ID shared by a fork. Publish your own verifier separately only after reviewing its machine assumptions. The public runner intentionally does not copy an operator's private verifier.
 

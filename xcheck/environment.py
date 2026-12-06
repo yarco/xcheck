@@ -34,6 +34,61 @@ SCRUB_NAMES = {
 # but not redirecting knobs that their nested shell commands could inherit.
 # Region/project selectors stay out even with their paid-routing switches off.
 
+# Strict non-secret allowlist for starting a lane runner via `/usr/bin/env -i`
+# inside a Herdr pane without inheriting orchestrator routing, proxies, or keys.
+RUNNER_ALLOWLIST_EXACT = frozenset({
+    "PATH", "HOME", "USER", "LOGNAME", "SHELL",
+    "LANG", "LC_ALL", "LC_CTYPE",
+    "TERM", "COLORTERM", "TMPDIR",
+    "XDG_CONFIG_HOME", "XDG_CACHE_HOME", "XDG_DATA_HOME", "XDG_STATE_HOME", "XDG_RUNTIME_DIR",
+    "SSL_CERT_FILE", "SSL_CERT_DIR",
+})
+
+
+def lane_required_provider_keys(lane) -> tuple[str, ...]:
+    """Provider API-key variable names needed only by explicit env-keyed OpenCode lanes."""
+    if lane is None or getattr(lane, "kind", None) != "opencode":
+        return ()
+    model = getattr(lane, "model", "")
+    if not isinstance(model, str) or "/" not in model:
+        return ()
+    provider = model.split("/", 1)[0]
+    if provider.startswith("zai"):
+        return ("ZAI_API_KEY", "ZHIPU_API_KEY")
+    if provider == "openrouter":
+        return ("OPENROUTER_API_KEY",)
+    if provider == "caffeine":
+        return ("CAFFEINE_INFERENCE_API_KEY",)
+    if provider == "kilo":
+        return ("KILO_API_KEY",)
+    return ()
+
+
+def clean_runner_env(source_env: dict[str, str] | None = None) -> dict[str, str]:
+    """Minimal non-secret environment for launching `xcheck lane` under `env -i`."""
+    src = os.environ if source_env is None else source_env
+    env: dict[str, str] = {}
+    for k, v in src.items():
+        if k.startswith(SCRUB_PREFIXES) or k in SCRUB_NAMES or k.endswith("_API_KEY"):
+            continue
+        if k in RUNNER_ALLOWLIST_EXACT or k.startswith("XCHECK_"):
+            env[k] = v
+    env["HERDR_SOCKET_PATH"] = NO_HERDR
+    env["XCHECK_LANE"] = "1"
+    return env
+
+
+def scrub_runner_env(lane=None, env: dict[str, str] | None = None) -> None:
+    """Scrub orchestrator routing, proxies, and unrelated API keys in place at runner startup."""
+    target = os.environ if env is None else env
+    keep_keys = set(lane_required_provider_keys(lane))
+    prefixes = SCRUB_PREFIXES + (SCRUB_KIND.get(getattr(lane, "kind", ""), ()) if lane is not None else ())
+    for k in list(target):
+        if k.startswith(prefixes) or k in SCRUB_NAMES or (k.endswith("_API_KEY") and k not in keep_keys):
+            target.pop(k, None)
+    target["HERDR_SOCKET_PATH"] = NO_HERDR
+    target["XCHECK_LANE"] = "1"
+
 
 def lane_env(spec, work: Path) -> dict[str, str]:
     prefixes = SCRUB_PREFIXES + SCRUB_KIND.get(spec.kind, ())
