@@ -37,8 +37,9 @@ def family(lane: Lane) -> str:
 
 def free_shaped(lane: Lane) -> bool:
     """A selector that names a free offer by its own spelling."""
+    from . import adapters
     return lane.kind == "cline" or (lane.kind == "opencode" and (
-        provider(lane) == "kilo" or lane.model.endswith((":free", "-free"))))
+        provider(lane) in adapters.NATIVE_FREE_PROVIDERS or lane.model.endswith((":free", "-free"))))
 
 
 def is_deferred(lane: Lane, deferred: Sequence[Lane] | None = None) -> bool:

@@ -5,19 +5,24 @@ metadata supplies client support and Zen capabilities/release dates only.
 """
 from __future__ import annotations
 
+import base64
 import fcntl
 import json
 import os
 import re
+import secrets
+import shutil
+import signal
 import subprocess
 import tempfile
+import threading
 import time
 import urllib.request
 from datetime import datetime, timezone
 from decimal import Decimal, InvalidOperation
 from html.parser import HTMLParser
 from pathlib import Path
-from urllib.parse import urlsplit
+from urllib.parse import urlencode, urlsplit
 
 from .adapters import NATIVE_FREE_PROVIDERS, parse_lane
 from .environment import lane_env
@@ -27,6 +32,7 @@ ZEN = "https://opencode.ai/inference/v1/models"
 ZEN_DOCS = "https://opencode.ai/v2/docs/console/models/"
 OPENROUTER = "https://openrouter.ai/api/v1/models"
 KILO = "https://api.kilo.ai/api/gateway/models"
+EXPERIENTIAL = "https://api.experientiallabs.ai/api/v1/models"
 CLINE = "https://api.cline.bot/api/v1/ai/cline/recommended-models"
 SOURCES = {
     "cline": {"format": "cline", "models_url": CLINE,
@@ -42,7 +48,9 @@ SOURCES = {
                  "auth_env": ["CEREBRAS_API_KEY"]},
     "kilo": {"format": "kilo", "models_url": KILO,
              "docs_url": "https://kilo.ai/docs/gateway/models-and-providers", "auth_env": []},
-
+    "experiential": {"format": "experiential", "models_url": EXPERIENTIAL,
+                     "docs_url": "https://docs.experientiallabs.ai/kb/free-models",
+                     "auth_env": ["EXPLABS_API_KEY"]},
 }
 
 
@@ -251,18 +259,50 @@ def kilo_candidates(payload: dict) -> list[dict]:
     return [{**row, "model_key": f"kilo/{row['model']}"} for row in priced_candidates(filtered, KILO)]
 
 
+def experiential_rows(payload: dict) -> list[dict]:
+    """Free-only Experiential access requires a dedicated `:free` wire ID and
+    known zero charges. Plain slugs may continue on credits past an allowance
+    and are never admitted as free."""
+    rows = []
+    for item in data_rows(payload):
+        ident = item["id"]
+        state = price_state(item.get("pricing"), ("prompt", "completion"))
+        free_route = ident.endswith(":free")
+        rows.append({"model": ident, "price": state,
+                     "free": free_route and state == "zero", "free_access": free_route})
+    return rows
+
+
+def experiential_candidates(payload: dict) -> list[dict]:
+    allowed = {r["model"] for r in experiential_rows(payload) if r["free"]}
+    filtered = {"data": [item for item in payload["data"] if item["id"] in allowed]}
+    return [{**row, "model_key": f"experiential/{row['model']}"}
+            for row in priced_candidates(filtered, EXPERIENTIAL)]
+
+
+def native_rows(provider: str, payload: dict) -> list[dict]:
+    if provider == "kilo":
+        return kilo_rows(payload)
+    if provider == "experiential":
+        return experiential_rows(payload)
+    raise ValueError(f"unsupported native free provider: {provider}")
+
+
 def native_candidates(provider: str, payload: dict) -> list[dict]:
-    if provider != "kilo":
-        raise ValueError(f"unsupported native free provider: {provider}")
-    return kilo_candidates(payload)
+    if provider == "kilo":
+        return kilo_candidates(payload)
+    if provider == "experiential":
+        return experiential_candidates(payload)
+    raise ValueError(f"unsupported native free provider: {provider}")
 
 
 def native_config(provider: str, payload: dict, *, authenticated: bool = False) -> dict:
     """Native V2 configuration, generated only from this live free inventory.
 
-    Anonymous by default. With `authenticated`, the provider reads its account key
-    from the environment variable KILO_API_KEY (account rate limits instead of the
-    anonymous per-IP cap); the offer set is the same zero-price inventory either way.
+    Kilo is anonymous by default; with `authenticated`, it reads KILO_API_KEY
+    from the environment. Experiential always authenticates via EXPLABS_API_KEY
+    from the environment (never embedded in the configuration) and admits only
+    dedicated `:free` zero-price wire IDs.
     """
     items = {item["id"]: item for item in data_rows(payload)}
     definitions = {}
@@ -287,25 +327,42 @@ def native_config(provider: str, payload: dict, *, authenticated: bool = False) 
         if limits:
             model["limit"] = limits
         definitions[ident] = model
-    base = KILO.removesuffix("/models")
-    settings = {"baseURL": base} if authenticated else {"baseURL": base, "apiKey": ""}
+    base = SOURCES[provider]["models_url"].removesuffix("/models")
+    if provider == "kilo":
+        env = ["KILO_API_KEY"] if authenticated else SOURCES[provider]["auth_env"]
+        settings = {"baseURL": base} if authenticated else {"baseURL": base, "apiKey": ""}
+    else:
+        env = list(SOURCES[provider]["auth_env"])
+        settings = {"baseURL": base}
     return {"providers": {provider: {"name": f"{provider} verified free",
-            "env": ["KILO_API_KEY"] if authenticated else SOURCES[provider]["auth_env"],
+            "env": env,
             "package": "@opencode/ai/providers/openai-compatible",
             "settings": settings,
             "models": definitions}}}
 
 
+def _fetch_native(provider: str, key: str | None = None):
+    if provider == "experiential":
+        token = (key if key is not None else os.environ.get("EXPLABS_API_KEY", "")).strip()
+        if not token:
+            raise ValueError("EXPLABS_API_KEY is required for experiential")
+        return fetch(SOURCES[provider]["models_url"], bearer=token)
+    return fetch(SOURCES[provider]["models_url"])
+
+
 def native_env(model: str, key: str | None = None) -> dict[str, str]:
     """Lane environment for a native free provider; `key` is its account key, if any."""
     provider, ident = model.split("/", 1)
-    payload = fetch(SOURCES[provider]["models_url"])
-    config = native_config(provider, payload, authenticated=bool(key))
+    key_env = {"kilo": "KILO_API_KEY", "experiential": "EXPLABS_API_KEY"}.get(provider)
+    if provider == "experiential" and not key:
+        raise ValueError("EXPLABS_API_KEY is required for experiential lanes")
+    payload = _fetch_native(provider, key)
+    config = native_config(provider, payload, authenticated=bool(key) or provider == "experiential")
     if ident not in config["providers"][provider]["models"]:
         raise ValueError(f"{model} is not currently an eligible zero-price {provider} offer")
     selection = {"providerID": provider, "model": ident}
     config.update(model=selection, agents={"title": {"model": selection}})
-    return {"OPENCODE_CONFIG_CONTENT": json.dumps(config), **({"KILO_API_KEY": key} if key else {})}
+    return {"OPENCODE_CONFIG_CONTENT": json.dumps(config), **({key_env: key} if key and key_env else {})}
 
 
 def roster_price_problem(lane) -> str | None:
@@ -329,11 +386,99 @@ def roster_price_problem(lane) -> str | None:
     return None if free else "free-offer-unconfirmed: provider did not confirm an eligible zero-price offer"
 
 
-def fetch(url: str, *, as_json: bool = True):
-    req = urllib.request.Request(url, headers={"User-Agent": "xcheck-models/2", "Cache-Control": "no-cache"})
+def fetch(url: str, *, as_json: bool = True, bearer: str | None = None):
+    headers = {"User-Agent": "xcheck-models/2", "Cache-Control": "no-cache"}
+    if bearer:
+        headers["Authorization"] = f"Bearer {bearer}"
+    req = urllib.request.Request(url, headers=headers)
     with urllib.request.urlopen(req, timeout=20) as response:
         body = response.read().decode("utf-8")
     return json.loads(body) if as_json else body
+
+
+def serve_metadata(*, env: dict | None = None, cwd: Path | None = None, timeout: float = 20.0) -> dict:
+    """Ephemeral local `opencode serve` fallback when `opencode api model.list --standalone`
+    returns `data: []` before async provider/model hydration completes (OpenCode >=2.4.2)."""
+    exe = shutil.which("opencode")
+    if not exe:
+        return {}
+    work = Path(cwd or Path.cwd()).resolve()
+    password = secrets.token_hex(16)
+    proc_env = {**(os.environ if env is None else env), "OPENCODE_SERVER_PASSWORD": password}
+    try:
+        proc = subprocess.Popen(
+            [exe, "serve", "--hostname", "127.0.0.1", "--port", "0", "--print-logs"],
+            cwd=str(work), env=proc_env, stdin=subprocess.DEVNULL,
+            stdout=subprocess.PIPE, stderr=subprocess.STDOUT, text=True, start_new_session=True,
+        )
+    except OSError:
+        return {}
+    url_box: list[str] = []
+    ready, hydrated = threading.Event(), threading.Event()
+
+    def _drain():
+        if proc.stdout is None:
+            return
+        try:
+            for line in proc.stdout:
+                if not url_box:
+                    if match := re.search(r"http://127\.0\.0\.1:\d+", line):
+                        url_box.append(match.group(0))
+                        ready.set()
+                if "event.type=model.updated" in line:
+                    hydrated.set()
+        except OSError:
+            pass
+
+    threading.Thread(target=_drain, daemon=True).start()
+    try:
+        deadline = time.monotonic() + timeout
+        if not ready.wait(timeout=min(10.0, max(0.5, deadline - time.monotonic()))):
+            return {}
+        auth = base64.b64encode(f"opencode:{password}".encode()).decode()
+        endpoint = f"{url_box[0]}/api/model?{urlencode({'directory': str(work)})}"
+        opener = urllib.request.build_opener(urllib.request.ProxyHandler({}))
+
+        def _fetch_models() -> list[dict]:
+            req = urllib.request.Request(endpoint, headers={"Authorization": f"Basic {auth}"})
+            with opener.open(req, timeout=10) as response:
+                data = json.loads(response.read().decode("utf-8")).get("data")
+            if not isinstance(data, list):
+                raise ValueError("expected a model array")
+            return data
+
+        data = _fetch_models()
+        if not data:
+            wait_start = time.monotonic()
+            last_count, stable = 0, 0
+            while time.monotonic() < deadline:
+                if hydrated.wait(timeout=0.25):
+                    data = _fetch_models()
+                    break
+                if proc.poll() is not None:
+                    break
+                if time.monotonic() - wait_start >= 2.0:
+                    data = _fetch_models()
+                    if data and len(data) == last_count:
+                        stable += 1
+                        if stable >= 2:
+                            break
+                    else:
+                        last_count, stable = len(data), 0
+        return {f"{item['providerID']}/{item['id']}": item for item in data}
+    except (OSError, KeyError, TypeError, ValueError):
+        return {}
+    finally:
+        for sig in (signal.SIGTERM, signal.SIGKILL):
+            try:
+                os.killpg(proc.pid, sig)
+            except ProcessLookupError:
+                break
+            try:
+                proc.wait(timeout=5)
+                break
+            except subprocess.TimeoutExpired:
+                continue
 
 
 def _acp_config_options(result: dict | None) -> dict[str, list[str]]:
@@ -430,11 +575,13 @@ def client_metadata(*, env: dict | None = None, cwd: Path | None = None, model: 
             catalog = {f"{item['providerID']}/{item['id']}": item for item in data}
         except (KeyError, TypeError, json.JSONDecodeError) as error:
             raise ValueError("OpenCode model API format changed") from error
-        if not catalog and model:
-            # OpenCode 2.4.2's standalone HTTP model.list can return `data: []`
-            # before async provider/model hydration completes; fall back to a
-            # zero-turn `opencode acp` session probe in the same lane environment.
-            return acp_metadata(env=env, cwd=cwd, model=model)
+        if not catalog:
+            if model:
+                # OpenCode 2.4.2+'s standalone HTTP model.list can return `data: []`
+                # before async provider/model hydration completes; fall back to a
+                # zero-turn `opencode acp` session probe in the same lane environment.
+                return acp_metadata(env=env, cwd=cwd, model=model)
+            return serve_metadata(env=env, cwd=cwd)
         return catalog
 
 
@@ -445,7 +592,7 @@ def review_metadata(provider: str, config: dict | None = None, *, model: str | N
     with tempfile.TemporaryDirectory(prefix="xcheck-opencode-models-") as tmp:
         work = Path(tmp).resolve()
         if provider in NATIVE_FREE_PROVIDERS:
-            config = config if config is not None else native_config(provider, fetch(SOURCES[provider]["models_url"]))
+            config = config if config is not None else native_config(provider, _fetch_native(provider))
             env = {"OPENCODE_CONFIG_CONTENT": json.dumps(config), "OPENCODE_DB": str(work / "opencode.db")}
         else:
             env = _opencode_env(lane)
@@ -492,7 +639,14 @@ def discover(providers: set[str] | None = None, source_file: Path | None = None)
         # rows (exact served ids and whether each provider price is zero).
         read = reads[provider] = {"status": "failed", "rows": []}
         try:
-            payload = fetch(source["models_url"])
+            if source["format"] == "experiential":
+                bearer = os.environ.get("EXPLABS_API_KEY", "").strip()
+                if not bearer:
+                    warnings.append("experiential primary source skipped; set EXPLABS_API_KEY to discover free offers")
+                    continue
+                payload = fetch(source["models_url"], bearer=bearer)
+            else:
+                payload = fetch(source["models_url"])
             if source["format"] == "cline":
                 from . import cline
                 offers, observation = cline.discover(payload)
@@ -508,7 +662,7 @@ def discover(providers: set[str] | None = None, source_file: Path | None = None)
                 read["served_ids"] = [item["id"] for item in payload["data"]]
                 rows = zen_offers(joined)
             elif source["format"] in NATIVE_FREE_PROVIDERS:
-                joined = kilo_rows(payload)
+                joined = native_rows(provider, payload)
                 rows = native_candidates(provider, payload)
                 read["client_config"] = native_config(provider, payload)
             else:

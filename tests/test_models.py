@@ -384,8 +384,18 @@ class Discovery(unittest.TestCase):
                     with self.assertRaises(BlockingIOError):  # held for the whole listing
                         fcntl.flock(other, fcntl.LOCK_EX | fcntl.LOCK_NB)
                 return models.subprocess.CompletedProcess(args, 0, '{"data":[]}', "")
-            with patch.object(models.subprocess, "run", side_effect=listing):
+            with patch.object(models.subprocess, "run", side_effect=listing), \
+                    patch.object(models, "serve_metadata", return_value={}):
                 self.assertEqual(models.client_metadata(), {})
+
+    def test_empty_model_list_falls_back_to_serve_metadata_for_catalog_discovery(self):
+        empty = subprocess.CompletedProcess(["opencode"], 0, '{"data":[]}', "")
+        hydrated = {"experiential/vendor/model:free": {"providerID": "experiential", "id": "vendor/model:free",
+                                                       "capabilities": {"tools": True, "input": ["text"], "output": ["text"]}}}
+        with patch.object(models.subprocess, "run", return_value=empty), \
+                patch.object(models, "serve_metadata", return_value=hydrated) as serve:
+            self.assertEqual(models.client_metadata(), hydrated)
+        serve.assert_called_once()
 
     def test_native_model_api_and_format_failure(self):
         output = json.dumps({"data": [{"providerID": "opencode", "id": "new-free", "capabilities": {"tools": True}},

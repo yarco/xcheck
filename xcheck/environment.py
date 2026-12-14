@@ -61,6 +61,8 @@ def lane_required_provider_keys(lane) -> tuple[str, ...]:
         return ("CAFFEINE_INFERENCE_API_KEY",)
     if provider == "kilo":
         return ("KILO_API_KEY",)
+    if provider == "experiential":
+        return ("EXPLABS_API_KEY",)
     return ()
 
 

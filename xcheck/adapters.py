@@ -27,7 +27,7 @@ from .environment import lane_env
 from .types import Lane, Launch
 
 KINDS = ("codex", "claude", "grok", "agy", "opencode", "devin", "cline", "vibe", "viktor")
-NATIVE_FREE_PROVIDERS = ("kilo",)
+NATIVE_FREE_PROVIDERS = ("kilo", "experiential")
 
 DEFAULT_ROSTER = (
     Lane("codex", "gpt-6.2-sol", "high"),
@@ -358,8 +358,12 @@ def missing_keys(lane: Lane) -> list[str]:
     one the provider fails only at the first request with a bare server error;
     a launchd session exports ZAI_API_KEY empty."""
     import os
-    if lane.kind == "opencode" and lane.model.split("/", 1)[0].startswith("zai") and "/" in lane.model:
-        return [n for n in ("ZAI_API_KEY",) if not os.environ.get(n)]
+    if lane.kind == "opencode" and "/" in lane.model:
+        provider = lane.model.split("/", 1)[0]
+        if provider.startswith("zai"):
+            return [n for n in ("ZAI_API_KEY",) if not os.environ.get(n)]
+        if provider == "experiential":
+            return [n for n in ("EXPLABS_API_KEY",) if not os.environ.get(n)]
     return []
 
 
@@ -368,16 +372,17 @@ def _opencode_env(lane: Lane) -> dict[str, str]:
     Stored opencode auth.json covers OpenRouter; Z.ai Coding Plan needs
     ZAI_API_KEY and ZHIPU_API_KEY (stripping the latter yields a server error)."""
     import os
-    if lane.model.split("/", 1)[0] in NATIVE_FREE_PROVIDERS:
+    if "/" not in lane.model:
+        return {}
+    provider = lane.model.split("/", 1)[0]
+    if provider in NATIVE_FREE_PROVIDERS:
         from .models import native_env
-        try:  # an operator's Kilo account key, if exported, reaches Kilo lanes only
-            return native_env(lane.model, os.environ.get("KILO_API_KEY") or None)
+        key_env = {"kilo": "KILO_API_KEY", "experiential": "EXPLABS_API_KEY"}.get(provider)
+        try:  # an operator's provider key, if exported, reaches that provider's lanes only
+            return native_env(lane.model, (os.environ.get(key_env) or None) if key_env else None)
         except (OSError, ValueError, subprocess.SubprocessError) as error:
             raise Unavailable(f"inventory-unknown: free-provider admission failed ({_clip(str(error), 200)})") from error
     env = {}
-    if "/" not in lane.model:
-        return env
-    provider = lane.model.split("/", 1)[0]
     names = []
     if provider.startswith("zai"):
         names.extend(["ZAI_API_KEY", "ZHIPU_API_KEY"])  # coding-plan talks Zhipu
