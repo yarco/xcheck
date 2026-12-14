@@ -363,7 +363,8 @@ def missing_keys(lane: Lane) -> list[str]:
         if provider.startswith("zai"):
             return [n for n in ("ZAI_API_KEY",) if not os.environ.get(n)]
         if provider == "experiential":
-            return [n for n in ("EXPLABS_API_KEY",) if not os.environ.get(n)]
+            from .models import experiential_key
+            return [] if experiential_key() else ["EXPLABS_API_KEY"]
     return []
 
 
@@ -376,10 +377,10 @@ def _opencode_env(lane: Lane) -> dict[str, str]:
         return {}
     provider = lane.model.split("/", 1)[0]
     if provider in NATIVE_FREE_PROVIDERS:
-        from .models import native_env
-        key_env = {"kilo": "KILO_API_KEY", "experiential": "EXPLABS_API_KEY"}.get(provider)
-        try:  # an operator's provider key, if exported, reaches that provider's lanes only
-            return native_env(lane.model, (os.environ.get(key_env) or None) if key_env else None)
+        from .models import experiential_key, native_env
+        try:  # an operator's provider key reaches that provider's lanes only
+            key = experiential_key() if provider == "experiential" else (os.environ.get("KILO_API_KEY") or None)
+            return native_env(lane.model, key)
         except (OSError, ValueError, subprocess.SubprocessError) as error:
             raise Unavailable(f"inventory-unknown: free-provider admission failed ({_clip(str(error), 200)})") from error
     env = {}

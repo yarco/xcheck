@@ -14,6 +14,7 @@ import secrets
 import shutil
 import signal
 import subprocess
+import sys
 import tempfile
 import threading
 import time
@@ -341,9 +342,35 @@ def native_config(provider: str, payload: dict, *, authenticated: bool = False) 
             "models": definitions}}}
 
 
+EXPERIENTIAL_KEYCHAIN = ("xcheck-experiential-api-key", "xcheck")
+
+
+def _keychain_experiential_key() -> str | None:
+    if sys.platform != "darwin":
+        return None
+    service, account = EXPERIENTIAL_KEYCHAIN
+    try:
+        p = subprocess.run(["security", "find-generic-password", "-a", account, "-w", "-s", service],
+                           capture_output=True, text=True, timeout=10, stdin=subprocess.DEVNULL)
+    except (OSError, subprocess.SubprocessError):
+        return None
+    if p.returncode != 0:
+        return None
+    token = p.stdout.strip()
+    return token if token and not any(c.isspace() for c in token) else None
+
+
+def experiential_key() -> str | None:
+    """Resolve Experiential's API key from EXPLABS_API_KEY or macOS login Keychain."""
+    env_val = os.environ.get("EXPLABS_API_KEY", "").strip()
+    if env_val:
+        return env_val
+    return _keychain_experiential_key()
+
+
 def _fetch_native(provider: str, key: str | None = None):
     if provider == "experiential":
-        token = (key if key is not None else os.environ.get("EXPLABS_API_KEY", "")).strip()
+        token = (key if key is not None else (experiential_key() or "")).strip()
         if not token:
             raise ValueError("EXPLABS_API_KEY is required for experiential")
         return fetch(SOURCES[provider]["models_url"], bearer=token)
@@ -640,7 +667,7 @@ def discover(providers: set[str] | None = None, source_file: Path | None = None)
         read = reads[provider] = {"status": "failed", "rows": []}
         try:
             if source["format"] == "experiential":
-                bearer = os.environ.get("EXPLABS_API_KEY", "").strip()
+                bearer = experiential_key()
                 if not bearer:
                     warnings.append("experiential primary source skipped; set EXPLABS_API_KEY to discover free offers")
                     continue

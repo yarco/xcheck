@@ -97,6 +97,11 @@ if kind == "security" and "xcheck-claude-oauth-token" in argv:
     if "-w" in argv and state == "present":
         print("sk-ant-oat01-" + "fake-xcheck-token-" + "0" * 18)  # split: no literal token shape
     sys.exit({"present": 0, "absent": 44, "locked": 36}[state])
+if kind == "security" and "xcheck-experiential-api-key" in argv:
+    state = os.environ.get("FAKE_EXPLABS_KEY", "absent")
+    if "-w" in argv and state == "present":
+        print("xpl_" + "0" * 40)  # split: no literal token shape
+    sys.exit({"present": 0, "absent": 44, "locked": 36}[state])
 # The Keychain lookup for the Antigravity ACP login (FAKE_AGY_LOGIN=absent|locked|empty);
 # `-w` prints the stored token blob.
 if kind == "security":

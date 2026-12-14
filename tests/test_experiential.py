@@ -78,6 +78,7 @@ class ExperientialCatalog(unittest.TestCase):
 
     def test_discovery_without_api_key_skips_without_fetch_and_preserves_unknown(self):
         with patch.dict(os.environ, {}, clear=False), \
+                patch.object(models, "_keychain_experiential_key", return_value=None), \
                 patch.object(models, "fetch") as fetch:
             os.environ.pop("EXPLABS_API_KEY", None)
             report = models.discover({"experiential"})
@@ -87,6 +88,18 @@ class ExperientialCatalog(unittest.TestCase):
         self.assertTrue(any("EXPLABS_API_KEY" in w for w in report["warnings"]))
         peer = adapters.parse_lane("opencode:experiential/vendor/model:free")
         self.assertEqual(models.pin_status(report, [peer])["opencode:experiential/vendor/model:free"], "unknown")
+
+    def test_keychain_fallback_supplies_experiential_key_when_env_unset(self):
+        peer = adapters.parse_lane("opencode:experiential/vendor/model:free")
+        with patch.dict(os.environ, {}, clear=False), \
+                patch.object(models, "_keychain_experiential_key", return_value="xpl_from_keychain"):
+            os.environ.pop("EXPLABS_API_KEY", None)
+            self.assertEqual(models.experiential_key(), "xpl_from_keychain")
+            self.assertEqual(adapters.missing_keys(peer), [])
+            with patch.object(models, "fetch", return_value={"data": [item()]}) as fetch:
+                env = adapters._opencode_env(peer)
+        fetch.assert_called_once_with(models.EXPERIENTIAL, bearer="xpl_from_keychain")
+        self.assertEqual(env["EXPLABS_API_KEY"], "xpl_from_keychain")
 
     def test_discovery_uses_bearer_auth_and_keeps_key_out_of_client_config_and_metadata(self):
         native = {"experiential/vendor/model:free": {"capabilities": {
@@ -137,7 +150,8 @@ class ExperientialCatalog(unittest.TestCase):
         other = adapters.parse_lane("opencode:kilo/vendor/model:free")
         self.assertEqual(environment.lane_required_provider_keys(peer), ("EXPLABS_API_KEY",))
         self.assertNotIn("EXPLABS_API_KEY", environment.lane_required_provider_keys(other))
-        with patch.dict(os.environ, {}, clear=False):
+        with patch.dict(os.environ, {}, clear=False), \
+                patch.object(models, "_keychain_experiential_key", return_value=None):
             os.environ.pop("EXPLABS_API_KEY", None)
             self.assertEqual(adapters.missing_keys(peer), ["EXPLABS_API_KEY"])
         with patch.dict(os.environ, {"EXPLABS_API_KEY": "xpl_secret"}, clear=False):
@@ -173,7 +187,8 @@ class ExperientialCatalog(unittest.TestCase):
 
     def test_launch_refuses_missing_key_or_unconfirmed_free_offer(self):
         peer = adapters.parse_lane("opencode:experiential/vendor/model:free:high")
-        with patch.dict(os.environ, {}, clear=False):
+        with patch.dict(os.environ, {}, clear=False), \
+                patch.object(models, "_keychain_experiential_key", return_value=None):
             os.environ.pop("EXPLABS_API_KEY", None)
             with self.assertRaises(adapters.Unavailable):
                 adapters._opencode_launch(peer, self.work, self.work / "message", self.work / "stderr")
