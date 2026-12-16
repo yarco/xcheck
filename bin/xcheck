@@ -8,6 +8,8 @@
                 running after S seconds); also reattaches if the supervisor died
   xcheck status --base B [--reveal [--adjudication FILE]] [--json]  render STATUS or reveal blind attribution
   xcheck activity --base B [--lane NAME] [--json]  compact native progress metadata
+  xcheck debate prepare --packet DIR --base B [--after B1 [B2]]  stage one round without launching
+  xcheck debate report B1 [B2 [B3]]   check revealed debate history and print JSON
   xcheck doctor               check adapter flags and model pins against installed CLIs
   xcheck capacity [--lanes …] read each lane's quota pool now (no inference)
   xcheck models [--provider ID] [--json] discover recent zero-price coding models
@@ -41,6 +43,16 @@ def main() -> int:
     p = argparse.ArgumentParser(prog="xcheck", description=__doc__,
                                 formatter_class=argparse.RawDescriptionHelpFormatter)
     sub = p.add_subparsers(dest="cmd", required=True)
+
+    db = sub.add_parser("debate", help="stage a blind debate round or trace a settled exchange")
+    actions = db.add_subparsers(dest="action", required=True)
+    prep = actions.add_parser("prepare", help="stage one fresh packet without launching any peers")
+    prep.add_argument("--packet", type=Path, required=True, help="clean packet template directory")
+    prep.add_argument("--base", type=Path, required=True, help="new BASE for this round")
+    prep.add_argument("--after", type=Path, nargs="+", default=[], metavar="BASE",
+                      help="all earlier revealed rounds, oldest first")
+    report = actions.add_parser("report", help="print structural coverage as private JSON")
+    report.add_argument("bases", type=Path, nargs="+", metavar="BASE", help="revealed rounds, oldest first")
 
     r = sub.add_parser("run", help="launch a staged BASE and wait for every lane")
     r.add_argument("--base", required=True, type=Path)
@@ -112,6 +124,18 @@ def main() -> int:
     try:
         from xcheck import settings
         settings.apply()
+        if a.cmd == "debate":
+            import json
+            from xcheck import debate
+            try:
+                if a.action == "prepare":
+                    debate.prepare(a.packet, a.base, a.after)
+                    print(f"Staged debate round {len(a.after) + 1} at {a.base}. Inspect before xcheck run.")
+                else:
+                    print(json.dumps(debate.report(a.bases), indent=2))
+            except OSError as error:
+                raise ValueError(str(error)) from None
+            return 0
         if a.cmd == "run" and not a.supervisor:
             code = run.detach([x for x in sys.argv[1:] if x != "--detach"] + ["--supervisor"], a.base)
             return code if code or a.detach else run.wait(a.base, None)

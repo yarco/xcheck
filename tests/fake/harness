@@ -378,6 +378,10 @@ def review_turn(pid, server):
               file=sys.stderr, flush=True)
     chunks(text)
     if mode == "text-only":
+        # Drain the permission response before disconnecting. A broken pipe
+        # here can make the client exit before it reads the queued draft.
+        response = json.loads(sys.stdin.readline())
+        assert response["id"] == 7 and "result" in response
         sys.exit(0)
     emit({"jsonrpc": "2.0", "id": pid, "result": {"stopReason": "refusal" if mode == "refusal" else "end_turn"}})
 

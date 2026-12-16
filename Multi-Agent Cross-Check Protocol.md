@@ -17,6 +17,8 @@ The code never judges a finding and never retries a reviewer turn; the model nev
 
 Scope: one operator, one macOS machine, attended runs, possibly several orchestrator sessions running cross-checks at once. This public contract describes the runner and review method. Machine-local settings and optional companion automation are separate; see [Adoption](docs/adoption.md). Reboot mid-run, adversarial peers, and unattended multi-hour recovery are outside the contract.
 
+For an explicit request to debate competing proposals, use [debate mode](docs/xcheck-debate.md). `xcheck debate prepare` stages one fresh packet. Launch each round with the normal `xcheck run` and merge it before preparing another. The debate guide defines the required adjudication block and stop conditions. Ordinary reviews do not start debates.
+
 ## Preconditions and source authority
 
 Before launch, use the installed runtime matching the source (`doctor`), the real orchestrator kind, a fresh BASE under `/tmp/agent-offload`, and a valid whole-file packet. Selected peers need their native CLI/server and existing subscription or provider login. Check provider data terms before sharing the packet. These are readiness conditions, not permission to repair accounts, enable billing, lower effort or replace a model automatically. A doctor failure is a named coverage gap; report it and use lane admission to distinguish a blocked selected lane from healthy peers.

@@ -2,7 +2,6 @@
 
 import fcntl
 import tempfile
-import time
 import unittest
 from pathlib import Path
 from unittest.mock import patch
@@ -23,8 +22,27 @@ class Permits(unittest.TestCase):
         limits.start()
         self.addCleanup(limits.stop)
 
+    def acquire_once(self, root, pool, lease):
+        """Exercise real locks, advancing past the deadline only on retry."""
+        attempt = pools._try
+        blocked = []
+
+        def observe(handle, op):
+            ok = attempt(handle, op)
+            if not ok:
+                blocked.append(handle.name)
+            return ok
+
+        with patch.object(pools, "time") as clock, patch.object(pools, "_try", observe):
+            clock.monotonic.side_effect = lambda: 1.0 if clock.sleep.called else 0.0
+            held = pools.acquire(root, pool, lease, deadline=1.0)
+            if held is None:
+                self.assertTrue(blocked, "denial without a failed lock attempt")
+                clock.sleep.assert_called_once()
+            return held
+
     def take(self, lease, pool="grok"):
-        held = pools.acquire(self.root, pool, lease, time.monotonic() + 0.03)
+        held = self.acquire_once(self.root, pool, lease)
         if held:
             self.addCleanup(held.release)
         return held
@@ -150,7 +168,7 @@ class Permits(unittest.TestCase):
                         if child:
                             handles[identity].append(child)
                     elif not handles[identity]:
-                        held = pools.acquire(Path(root), "grok", str(identity), time.monotonic() + 0.03)
+                        held = self.acquire_once(Path(root), "grok", str(identity))
                         self.assertEqual(held is not None, live < limit)
                         if held:
                             handles[identity].append(held)
@@ -168,7 +186,7 @@ class Permits(unittest.TestCase):
         Trigger: CR/CRLF normalization, whitespace, quotes, Unicode and escapes.
         """
         with tempfile.TemporaryDirectory() as root:
-            held = pools.acquire(Path(root), "grok", identity, time.monotonic() + 1)
+            held = self.acquire_once(Path(root), "grok", identity)
             self.assertIsNotNone(held)
             try:
                 child = pools.join(Path(root), "grok", identity)

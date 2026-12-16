@@ -20,6 +20,8 @@ The runner owns process control, quota admission, pool locks, snapshots, complet
 
 [Start here](docs/adoption.md) · [Review protocol](Multi-Agent%20Cross-Check%20Protocol.md) · [Examples](examples/README.md)
 
+Use [debate mode](docs/xcheck-debate.md) to challenge and revise competing designs across up to three blind reviews.
+
 Read the protocol for each review. Use [local integration](docs/local-integration.md)
 for installation-specific settings, [architecture](docs/architecture.md) for
 runtime ownership, and the [technical reference](docs/reference.md) for native

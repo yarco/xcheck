@@ -147,7 +147,7 @@ def discover(payload: dict) -> tuple[list[dict], dict]:
 
 def launch(lane, work: Path, message: Path, log: Path):
     from . import adapters, models
-    from .files import ROOT
+    from .files import ROOT, workspace
     try:
         _, binary = installation()
         rows = free_rows(models.fetch(CATALOG))
@@ -157,6 +157,10 @@ def launch(lane, work: Path, message: Path, log: Path):
             raise ValueError(problem)
     except (OSError, ValueError, KeyError, subprocess.SubprocessError) as error:
         raise adapters.Unavailable(f"inventory-unknown: Cline admission refused ({error})") from error
+    # Cline 3.0.77 requires explicit trust for a fresh non-interactive cwd.
+    # Only grant it to the isolated workspace for this run and lane.
+    if work.resolve() != workspace(lane, log.parent.parent.parent):
+        raise adapters.Unavailable("startup-unavailable: refusing to trust a non-lane Cline workspace")
     config = log.parent / "cline-config"
     data = config / "data"
     settings_dir = data / "settings"
@@ -177,6 +181,7 @@ def launch(lane, work: Path, message: Path, log: Path):
         argv.extend(["--thinking", lane.effort])
     argv.extend(["--", message.read_text()])
     return adapters.Launch(argv, None, env_set={"XCHECK_ROOT": str(ROOT),
+        "CLINE_TRUST_WORKSPACE": "1",
         "CLINE_DATA_DIR": str(data),
         "CLINE_PROVIDER_SETTINGS_PATH": str(DATA / "settings/providers.json"),
         "CLINE_SESSION_BACKEND_MODE": "local"}, kind="cline")

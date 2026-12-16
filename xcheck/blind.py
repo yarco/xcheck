@@ -706,7 +706,8 @@ def render_status(run: Run) -> str:
     return text
 
 
-def _verify_adjudication(base: Path, path: Path, expected_ids: list[str]) -> dict:
+def _verify_adjudication(base: Path, path: Path, expected_ids: list[str], *,
+                         debate_round: int = 0, eligible: set[str] | None = None) -> dict:
     resolved = path.resolve()
     if path.is_symlink() or not path.is_file():
         raise ValueError(f"adjudication file must be an existing regular file: {path}")
@@ -731,6 +732,10 @@ def _verify_adjudication(base: Path, path: Path, expected_ids: list[str]) -> dic
             f"adjudication file {path} must record rulings for every blind id "
             f"(missing: {', '.join(missing)})"
         )
+    if debate_round:
+        from . import debate_claims, debate_packet
+        prior = debate_packet.read_exchange(base / ".packet", debate_round)
+        debate_claims.parse_round(text, debate_round, {bid: bid for bid in eligible}, prior)
     return {
         "path": str(resolved),
         "sha256": hashlib.sha256(raw).hexdigest(),
@@ -792,8 +797,15 @@ def reveal(run: Run, adjudication: Path | None = None, *, as_json: bool = False)
             existing = None
 
     adj_meta = existing.get("adjudication") if isinstance(existing, dict) else None
-    if existing is None and adjudication is not None:
-        adj_meta = _verify_adjudication(run.base, adjudication, expected_ids)
+    if existing is None:
+        from . import debate_packet
+        number = debate_packet.round_number(run.base / ".packet")
+        if number and (adjudication is None or adjudication.resolve() != run.base / "ADJUDICATION.blind.md"):
+            raise ValueError("debate reveal requires --adjudication BASE/ADJUDICATION.blind.md")
+        if adjudication is not None:
+            eligible = {bid for _, bid, _, record in ordered if record.get("status") == "done"}
+            adj_meta = _verify_adjudication(run.base, adjudication, expected_ids,
+                                            debate_round=number, eligible=eligible)
 
     mapping: list[dict] = []
     family_lanes: dict[str, list[str]] = {}

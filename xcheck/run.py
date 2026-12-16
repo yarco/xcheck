@@ -18,7 +18,7 @@ import sys
 import time
 from pathlib import Path
 
-from . import adapters, blind as blind_mod, capacity, herdr, settlement, validate
+from . import adapters, blind as blind_mod, capacity, debate_packet, herdr, settlement, validate
 from .files import ROOT, Run, atomic_write, end_group, hold_life, is_alive, now
 BIN = Path(__file__).resolve().parent.parent / "bin" / "xcheck"
 STILL_RUNNING = 3
@@ -126,6 +126,7 @@ def start(base: Path, lanes: list[adapters.Lane], mode: str, orch: str, web: boo
         raise RunError(f"{base} was already launched; use `xcheck wait` or a fresh BASE")
     idle = idle or 0  # zero: no silence limit
 
+    is_blind = (len(lanes) >= 2) if blind is None else (bool(blind) and len(lanes) >= 2)
     try:
         snapshot = base / ".packet"
         snapshot.mkdir()
@@ -135,6 +136,10 @@ def start(base: Path, lanes: list[adapters.Lane], mode: str, orch: str, web: boo
             shutil.copytree(base / "evidence", snapshot / "evidence", symlinks=True)
         # Validate the captured bytes that every lane will actually receive.
         contract = validate.preflight(snapshot, allow_runtime=False)
+        if number := debate_packet.round_number(snapshot):
+            if not is_blind:
+                raise RunError("debate rounds require at least two lanes and blind delivery")
+            debate_packet.read_exchange(snapshot, number)
     except BaseException:
         shutil.rmtree(base / ".packet", ignore_errors=True)
         (base / ".launched").rmdir()
@@ -142,7 +147,6 @@ def start(base: Path, lanes: list[adapters.Lane], mode: str, orch: str, web: boo
     if roster_default is None:
         default_names = {l.name for l in adapters.DEFAULT_ROSTER}
         roster_default = [l.name for l in lanes if l.name in default_names]
-    is_blind = (len(lanes) >= 2) if blind is None else (bool(blind) and len(lanes) >= 2)
     run = Run(base=base, lanes={l.name: l for l in lanes}, contract=contract,
               web=web, idle=idle, cap=cap, mode=mode, orch=orch, started=now(), panes={},
               herdr=ctx or {}, capacity=not skip_capacity, forced=sorted(force_lanes),

@@ -9,7 +9,7 @@ from pathlib import Path
 from unittest.mock import patch
 
 sys.path.insert(0, str(Path(__file__).resolve().parent.parent))
-from xcheck import adapters, capacity, cline, lane, models, run
+from xcheck import adapters, capacity, cline, files, lane, models, run
 
 MODEL = "cline-free/future-model"
 FEED = {"free": [{"id": MODEL, "name": "Future model"}],
@@ -101,11 +101,17 @@ class Cline(unittest.TestCase):
 
     def test_native_launch_retains_exact_free_model_without_a_wrapper(self):
         peer = adapters.parse_lane(f"cline:{MODEL}:high")
-        log = self.root / "run/lanes/lane/harness.log"
+        base = self.root / "run"
+        work = files.workspace(peer, base)
+        log = base / "lanes" / peer.name / "harness.log"
         (self.root / "message").write_text("Review the staged packet")
         with patch.object(cline, "installation", return_value=(self.root, self.root / "native")), \
                 patch.object(models, "fetch", return_value=FEED):
-            spec = adapters.launch(peer, self.root, self.root / "message", log, False)
+            with self.assertRaisesRegex(adapters.Unavailable, "workspace"):
+                adapters.launch(peer, self.root, self.root / "message", log, False)
+            spec = adapters.launch(peer, work, self.root / "message", log, False)
+        self.assertEqual(spec.argv[spec.argv.index("--cwd") + 1], str(work))
+        self.assertEqual(lane.lane_env(spec, work)["CLINE_TRUST_WORKSPACE"], "1")
         self.assertEqual(spec.argv[0], str(self.root / "native"))
         self.assertIn("--act", spec.argv)
         self.assertNotIn("--data-dir", spec.argv)
@@ -145,7 +151,7 @@ class Cline(unittest.TestCase):
 
     def test_routing_overrides_and_keys_cannot_reach_a_lane(self):
         with patch.dict(os.environ, {"CLINE_BIN_PATH": "evil", "CLINE_ENVIRONMENT": "local",
-                                     "CLINE_DATA_DIR": "other", "CLINE_API_KEY": "paid"}):
+                                     "CLINE_DATA_DIR": "other", "CLINE_API_KEY": "paid", "CLINE_TRUST_WORKSPACE": "1"}):
             env = lane.lane_env(adapters.Launch([], None, kind="cline"), self.root)
         self.assertFalse(any(k.startswith("CLINE_") for k in env))
         self.assertTrue(capacity.read(adapters.parse_lane(f"cline:{MODEL}")).ok)

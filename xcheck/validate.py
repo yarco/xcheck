@@ -86,7 +86,7 @@ def _validate_proof_target(base: Path, target: str, packet: Path, prompt: Path, 
     return resolved
 
 
-def _strip_fenced_blocks(text: str) -> str:
+def strip_fenced_blocks(text: str) -> str:
     """Remove CommonMark fenced code blocks (``` or ~~~), including inside blockquotes."""
     out: list[str] = []
     fence_char = ""
@@ -290,7 +290,7 @@ def _classify_packet_ref(base: Path, raw: str, *, from_link: bool) -> tuple[str 
 
 def _iter_packet_refs(base: Path, packet_text: str):
     """Yield (raw_ref, from_link) candidates from non-fenced PACKET.md content."""
-    for line in _strip_fenced_blocks(packet_text).splitlines():
+    for line in strip_fenced_blocks(packet_text).splitlines():
         # Pass 1: inline code spans. Only inspect single-token path-shaped spans so
         # commands and code expressions like `go test ./...` or `import x from './a'`
         # never trigger false positives.
@@ -614,13 +614,8 @@ def _normalize_finding(item: dict) -> dict | None:
     }
 
 
-def extract_findings(text: str) -> list[dict]:
-    """Extract optional structured findings from fenced `xcheck-findings` blocks.
-
-    Supports both JSON arrays/objects and JSONL lines inside ```` ```xcheck-findings ````
-    or ```` ```xcheck-findings-jsonl ```` fences. Malformed entries are ignored
-    gracefully so prose-only or partially formatted answers never fail.
-    """
+def fenced_blocks(text: str, languages: tuple[str, ...], *, strict: bool = False) -> list[str]:
+    """Read top-level code blocks, skipping examples inside unrelated fences."""
     blocks: list[str] = []
     fence_char = ""
     fence_len = 0
@@ -630,7 +625,7 @@ def extract_findings(text: str) -> list[dict]:
         if fence_char:
             close = re.match(r"^[ ]{0,3}(`{3,}|~{3,})[ \t]*$", line)
             if close and close.group(1)[0] == fence_char and len(close.group(1)) >= fence_len:
-                if capture and buf:
+                if capture:
                     blocks.append("\n".join(buf))
                 fence_char = ""
                 fence_len = 0
@@ -646,8 +641,23 @@ def extract_findings(text: str) -> list[dict]:
             if marker[0] == "~" or "`" not in (lang + rest):
                 fence_char = marker[0]
                 fence_len = len(marker)
-                capture = lang.strip().lower() in ("xcheck-findings", "xcheck-findings-jsonl")
+                capture = lang.lower() in languages
+                if strict and capture and rest.strip():
+                    raise ValueError(f"malformed fence info for {lang}")
                 buf = []
+    if strict and capture:
+        raise ValueError("unterminated code fence")
+    return blocks
+
+
+def extract_findings(text: str) -> list[dict]:
+    """Extract optional structured findings from fenced `xcheck-findings` blocks.
+
+    Supports both JSON arrays/objects and JSONL lines inside ```` ```xcheck-findings ````
+    or ```` ```xcheck-findings-jsonl ```` fences. Malformed entries are ignored
+    gracefully so prose-only or partially formatted answers never fail.
+    """
+    blocks = fenced_blocks(text, ("xcheck-findings", "xcheck-findings-jsonl"))
     findings: list[dict] = []
     for block in blocks:
         raw = block.strip()
