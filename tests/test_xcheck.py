@@ -1712,7 +1712,7 @@ class EndToEnd(unittest.TestCase):
 
     def test_capacity_is_read_from_each_lanes_meter_before_spending(self):
         # The fake codex/agy answer the real meters (app-server, /usage).
-        lanes = "codex:gpt-6.2-sol:high,agy:gemini-4-hydrogen:high"
+        lanes = "codex:gpt-6.3-astra:low,agy:gemini-4-hydrogen:high"
         for reading, expected in (("reserve-low", "skipped"), ("eligible", "done")):
             base = self.second_base()
             p = self.xcheck("run", "--base", str(base), "--orch", "other", "--lanes", lanes,
@@ -1722,25 +1722,25 @@ class EndToEnd(unittest.TestCase):
             self.assertEqual({r["status"] for r in rows}, {expected}, rows)
             if expected == "skipped":
                 self.assertTrue(all(r["reason"].startswith("reserve-low:") for r in rows), rows)
-                self.assertIn("DEFAULT-ROSTER PROBLEM — codex-gpt-6.2-sol-high skipped: reserve-low:", p.stdout)
+                self.assertIn("DEFAULT-ROSTER PROBLEM — codex-gpt-6.3-astra-low skipped: reserve-low:", p.stdout)
 
     def test_detach_immediately_reports_default_roster_problem(self):
         base = self.second_base()
         p = self.xcheck("run", "--base", str(base), "--orch", "other",
-                        "--lanes", "codex:gpt-6.2-sol:high,opencode:muse-spark-1.3-contributor-free",
+                        "--lanes", "codex:gpt-6.3-astra:low,opencode:muse-spark-1.3-contributor-free",
                         "--mode", "headless", "--detach", capacity="reserve-low", mode="slow")
         self.assertEqual(p.returncode, 0, p.stderr)
-        self.assertIn("DEFAULT-ROSTER PROBLEM — codex-gpt-6.2-sol-high skipped: reserve-low:", p.stdout)
+        self.assertIn("DEFAULT-ROSTER PROBLEM — codex-gpt-6.3-astra-low skipped: reserve-low:", p.stdout)
         self.assertEqual(self.xcheck("wait", "--base", str(base), mode="slow").returncode, 0)
 
     def test_run_persists_roster_default_in_run_json(self):
         base = self.second_base()
         p = self.xcheck("run", "--base", str(base), "--orch", "other",
-                        "--lanes", "codex:gpt-6.2-sol:high,agy:gemini-4-hydrogen:high",
+                        "--lanes", "codex:gpt-6.3-astra:low,agy:gemini-4-hydrogen:high",
                         "--mode", "headless", "--skip-capacity")
         self.assertEqual(p.returncode, 0, p.stderr)
         saved = json.loads((base / "run.json").read_text())
-        self.assertEqual(saved.get("roster_default"), ["codex-gpt-6.2-sol-high"])
+        self.assertEqual(saved.get("roster_default"), ["codex-gpt-6.3-astra-low"])
 
     def test_grok_orchestrator_is_refused_headless(self):
         p = self.xcheck("run", "--base", str(self.base), "--orch", "grok", "--mode", "headless",

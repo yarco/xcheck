@@ -126,8 +126,8 @@ class BlindUnit(unittest.TestCase):
         self.assertFalse(files.Run.load(self.base).blind)
 
     def test_default_roster_alerts_name_non_answering_only_and_suppress_invalid(self):
-        current = _make_run(self.base, ["codex:gpt-6.2-sol:high", "claude:claude-opus-5-5:high", "grok:grok-4.7:xhigh"])
-        _write_settled(current, "codex-gpt-6.2-sol-high", "skipped", reason="reserve-low: 5% left")
+        current = _make_run(self.base, ["codex:gpt-6.3-astra:low", "claude:claude-opus-5-5:high", "grok:grok-4.7:xhigh"])
+        _write_settled(current, "codex-gpt-6.3-astra-low", "skipped", reason="reserve-low: 5% left")
         _write_settled(current, "claude-opus-5-5-high", "invalid", text=BAD_ANSWER, reason="missing PROOF line")
         _write_settled(current, "grok-4.7-xhigh", "failed", reason="402 quota exceeded")
         buf = io.StringIO()
@@ -135,7 +135,7 @@ class BlindUnit(unittest.TestCase):
             msgs = run._report_default_problems(current)
         out = buf.getvalue()
         self.assertEqual(len(msgs), 2, msgs)
-        self.assertIn("codex-gpt-6.2-sol-high skipped: reserve-low", out)
+        self.assertIn("codex-gpt-6.3-astra-low skipped: reserve-low", out)
         self.assertIn("grok-4.7-xhigh failed: 402 quota exceeded", out)
         self.assertNotIn("claude-opus-5-5-high", out)
 
@@ -311,14 +311,14 @@ class BlindEndToEnd(unittest.TestCase):
 
     def test_single_survivor_stays_blind_while_skip_is_named_immediately(self):
         # Codex skips (reserve-low, named immediately); OpenCode answers (1 survivor, stays blind).
-        lanes = "codex:gpt-6.2-sol:high,opencode:muse-spark-1.3-contributor-free"
+        lanes = "codex:gpt-6.3-astra:low,opencode:muse-spark-1.3-contributor-free"
         p = self.xcheck("run", "--base", str(self.base), "--orch", "other",
                         "--lanes", lanes, "--mode", "headless", capacity="reserve-low")
         self.assertEqual(p.returncode, 0, p.stdout + p.stderr)
-        self.assertIn("DEFAULT-ROSTER PROBLEM — codex-gpt-6.2-sol-high skipped: reserve-low:", p.stdout)
+        self.assertIn("DEFAULT-ROSTER PROBLEM — codex-gpt-6.3-astra-low skipped: reserve-low:", p.stdout)
         status = json.loads((self.base / "STATUS.json").read_text())
         by_lane = {r["lane"]: r for r in status["lanes"]}
-        self.assertEqual(by_lane["codex-gpt-6.2-sol-high"]["status"], "skipped")
+        self.assertEqual(by_lane["codex-gpt-6.3-astra-low"]["status"], "skipped")
         self.assertEqual(by_lane["opencode-muse-spark-1.3-contributor-free"],
                          {"lane": "opencode-muse-spark-1.3-contributor-free", "status": "answered"})
         self.assertEqual(status["blind"]["answered_count"], 1)

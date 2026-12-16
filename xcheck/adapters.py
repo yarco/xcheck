@@ -30,7 +30,7 @@ KINDS = ("codex", "claude", "grok", "agy", "opencode", "devin", "cline", "vibe",
 NATIVE_FREE_PROVIDERS = ("kilo", "experiential")
 
 DEFAULT_ROSTER = (
-    Lane("codex", "gpt-6.2-sol", "high"),
+    Lane("codex", "gpt-6.3-astra", "low"),
     Lane("claude", "claude-opus-5-5", "high"),
     Lane("grok", "grok-4.7", "xhigh"),
     Lane("agy", "gemini-4-neon", "high"),
@@ -46,6 +46,10 @@ DEFERRED = (
     # VERDICT headings, mutated PROOF tokens, fenced RESULT_COMPLETE); stays
     # selectable via --add/--lanes, held out of automatic default-run selection.
     Lane("cline", "nvidia/nemotron-3.5-lightning-free"),
+    # 2026-12-16: owner-deferred after repeated stalls at session_info_update
+    # with zero tool calls on real review packets; stays selectable via
+    # --add/--lanes, held out of automatic default-run selection.
+    Lane("opencode", "experiential/deepseek/deepseek-v4.1-flash-1017:free"),
 )
 
 

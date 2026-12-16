@@ -48,7 +48,7 @@ xcheck run --base /tmp/agent-offload/<slug> --orch claude  # default roster minu
 
 1. **Stage** `BASE=/tmp/agent-offload/<slug>/` (Packet below). Stage and launch before loading unrelated material: every later return re-sends the whole context.
 2. **Record** BASE, roster and the exact command in the existing task tracker or chat before spending. `run.json` persists the settings; write no separate handoff for a run.
-3. **Announce & report default-roster problems immediately**: `Fan-out: N peers → <lanes>. Not peers: <harness> (<why>)`. Before or at launch, check `xcheck capacity` (auto-rotating Agy via `agy-rotate auto` if Agy is below reserve) and inspect `xcheck run`'s immediate `DEFAULT-ROSTER PROBLEM` admission output. If any default-roster lane (`codex-gpt-6.2-sol-high`, `claude-opus-5-5-high`, `grok-4.7-xhigh`, `agy-gemini-4-neon-high`, excluding the orchestrator) is `reserve-low`, `auth-required`, `capacity-unknown`, or fails at startup/admission, **tell the operator immediately at launch** with its exact cause and fix — never wait for the remaining lanes to finish before surfacing a broken default-roster lane.
+3. **Announce & report default-roster problems immediately**: `Fan-out: N peers → <lanes>. Not peers: <harness> (<why>)`. Before or at launch, check `xcheck capacity` (auto-rotating Agy via `agy-rotate auto` if Agy is below reserve) and inspect `xcheck run`'s immediate `DEFAULT-ROSTER PROBLEM` admission output. If any default-roster lane (`codex-gpt-6.3-astra-low`, `claude-opus-5-5-high`, `grok-4.7-xhigh`, `agy-gemini-4-neon-high`, excluding the orchestrator) is `reserve-low`, `auth-required`, `capacity-unknown`, or fails at startup/admission, **tell the operator immediately at launch** with its exact cause and fix — never wait for the remaining lanes to finish before surfacing a broken default-roster lane.
 4. **Run** without spending master-model turns: retain one blocking host operation or background job with a real completion callback. The local supervisor waits without inference. Do not schedule repeated short waits or model health prompts. Progress inspection may read only `xcheck activity` metadata; keep active findings, tool outputs and answer drafts unseen until settlement. Host notifications, repeated tool returns and large metadata outputs are not evidence of zero token use. A local wait invokes no model; subscription savings require a retained operation or verified completion callback without periodic model resumption.
 
    | Orchestrator | Form |
@@ -79,7 +79,7 @@ Exit codes: 0 every lane settled (read the table); 2 refused before any spend; 3
 
 | Lane | Pool |
 |---|---|
-| `codex-gpt-6.2-sol-high` | codex |
+| `codex-gpt-6.3-astra-low` | codex |
 | `claude-opus-5-5-high` | claude |
 | `grok-4.7-xhigh` | grok |
 | `agy-gemini-4-neon-high` | agy-gemini |
