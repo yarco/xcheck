@@ -26,26 +26,46 @@ class TestLayoutPlanner(unittest.TestCase):
             plan = herdr.plan_layout(n, 80, 24)
             self.assertEqual(plan.kind, "headless", (n, plan))
             self.assertIn("80 by 24", plan.reason)
-            self.assertIn("176 by 14", plan.reason)
+            self.assertIn("100 by 14", plan.reason)
 
-    def test_laptop_180x42_matrix(self):
+    def test_narrow_desktop_120x50_uses_dedicated_tab_grids(self):
         for n in (1, 2, 3):
-            plan = herdr.plan_layout(n, 180, 42)
-            self.assertEqual(plan.kind, "side_column", (n, plan))
-            self.assertEqual((plan.rows, plan.cols), (n, 1))
-            self.assertGreaterEqual(plan.cell_width, herdr.MIN_SIDE_CELL_WIDTH)
-            self.assertGreaterEqual(plan.cell_height, herdr.MIN_CELL_HEIGHT)
-        for n in (4, 5, 6):
-            plan = herdr.plan_layout(n, 180, 42)
+            plan = herdr.plan_layout(n, 120, 50)
             self.assertEqual(plan.kind, "tab_grid", (n, plan))
-            self.assertLessEqual(plan.rows, herdr.MAX_GRID_ROWS)
-            self.assertGreaterEqual(plan.rows * plan.cols, n)
-            self.assertGreaterEqual(plan.cell_width, herdr.MIN_GRID_CELL_WIDTH)
-            self.assertGreaterEqual(plan.cell_height, herdr.MIN_CELL_HEIGHT)
-        for n in (7, 8, 9, 10):
-            plan = herdr.plan_layout(n, 180, 42)
-            self.assertEqual(plan.kind, "headless", (n, plan))
-            self.assertIn(f"cannot fit {n} readable panes", plan.reason)
+            self.assertEqual(plan.tabs, 1)
+            self.assertEqual((plan.rows, plan.cols), (n, 1))
+        plan12 = herdr.plan_layout(12, 120, 50)
+        self.assertEqual(plan12.kind, "tab_grid")
+        self.assertEqual(plan12.tabs, 4)
+        self.assertEqual((plan12.rows, plan12.cols), (3, 1))
+        self.assertEqual(herdr.plan_layout(13, 120, 50).kind, "headless")
+
+    def test_laptop_180x42_and_206x59_matrix(self):
+        for width, height in ((180, 42), (206, 59)):
+            for n in (1, 2, 3):
+                plan = herdr.plan_layout(n, width, height)
+                self.assertEqual(plan.kind, "side_column", (width, height, n, plan))
+                self.assertEqual((plan.rows, plan.cols, plan.tabs), (n, 1, 1))
+                self.assertGreaterEqual(plan.cell_width, herdr.MIN_SIDE_CELL_WIDTH)
+                self.assertGreaterEqual(plan.cell_height, herdr.MIN_CELL_HEIGHT)
+            for n in (4, 5, 6):
+                plan = herdr.plan_layout(n, width, height)
+                self.assertEqual(plan.kind, "tab_grid", (width, height, n, plan))
+                self.assertEqual(plan.tabs, 1)
+                self.assertLessEqual(plan.rows, herdr.MAX_GRID_ROWS)
+                self.assertGreaterEqual(plan.rows * plan.cols, n)
+                self.assertGreaterEqual(plan.cell_width, herdr.MIN_GRID_CELL_WIDTH)
+                self.assertGreaterEqual(plan.cell_height, herdr.MIN_CELL_HEIGHT)
+            for n in (7, 8, 9, 10, 12):
+                plan = herdr.plan_layout(n, width, height)
+                self.assertEqual(plan.kind, "tab_grid", (width, height, n, plan))
+                self.assertEqual(plan.tabs, 2)
+                self.assertGreaterEqual(plan.tabs * plan.rows * plan.cols, n)
+                self.assertGreaterEqual(plan.cell_width, herdr.MIN_GRID_CELL_WIDTH)
+                self.assertGreaterEqual(plan.cell_height, herdr.MIN_CELL_HEIGHT)
+            overflow = herdr.plan_layout(25, width, height)
+            self.assertEqual(overflow.kind, "headless")
+            self.assertIn("cannot fit 25 readable panes", overflow.reason)
 
     def test_desktop_240x60_and_ultrawide_340x70_matrix(self):
         for n in range(1, 4):
@@ -54,25 +74,33 @@ class TestLayoutPlanner(unittest.TestCase):
         for n in range(4, 10):
             plan = herdr.plan_layout(n, 240, 60)
             self.assertEqual(plan.kind, "tab_grid", (n, plan))
+            self.assertEqual(plan.tabs, 1)
             self.assertLessEqual(plan.rows, herdr.MAX_GRID_ROWS)
             self.assertGreaterEqual(plan.cell_width, herdr.MIN_GRID_CELL_WIDTH)
             self.assertGreaterEqual(plan.cell_height, herdr.MIN_CELL_HEIGHT)
-        # 10 lanes on 240x60 would need 4 cols -> 60-col cells (< 72), so headless; ultrawide fits 3x4 -> 85x23!
-        self.assertEqual(herdr.plan_layout(10, 240, 60).kind, "headless")
+        # 10..18 lanes on 240x60 span 2 readable tabs; ultrawide fits 10 in 1 tab (3x4 -> 85x23).
+        d10 = herdr.plan_layout(10, 240, 60)
+        self.assertEqual(d10.kind, "tab_grid")
+        self.assertEqual(d10.tabs, 2)
+        self.assertGreaterEqual(d10.cell_width, herdr.MIN_GRID_CELL_WIDTH)
+        self.assertGreaterEqual(d10.cell_height, herdr.MIN_CELL_HEIGHT)
         uw10 = herdr.plan_layout(10, 340, 70)
         self.assertEqual(uw10.kind, "tab_grid")
-        self.assertEqual((uw10.rows, uw10.cols), (3, 4))
+        self.assertEqual((uw10.tabs, uw10.rows, uw10.cols), (1, 3, 4))
         self.assertGreaterEqual(uw10.cell_width, herdr.MIN_GRID_CELL_WIDTH)
         self.assertGreaterEqual(uw10.cell_height, herdr.MIN_CELL_HEIGHT)
 
-    def test_wide_short_terminal_210x14_switches_n2_to_horizontal_tab_grid(self):
+    def test_wide_short_terminal_210x14_switches_to_horizontal_tab_grids(self):
         p1 = herdr.plan_layout(1, 210, 14)
         self.assertEqual(p1.kind, "side_column")
         p2 = herdr.plan_layout(2, 210, 14)
         self.assertEqual(p2.kind, "tab_grid")
-        self.assertEqual((p2.rows, p2.cols), (1, 2))
+        self.assertEqual((p2.tabs, p2.rows, p2.cols), (1, 1, 2))
         self.assertEqual((p2.cell_width, p2.cell_height), (105, 14))
-        self.assertEqual(herdr.plan_layout(3, 210, 14).kind, "headless")
+        p3 = herdr.plan_layout(3, 210, 14)
+        self.assertEqual(p3.kind, "tab_grid")
+        self.assertEqual((p3.tabs, p3.rows, p3.cols), (2, 1, 2))
+        self.assertEqual(herdr.plan_layout(9, 210, 14).kind, "headless")
 
 
 class TestTwoPhasePlacement(unittest.TestCase):
@@ -163,6 +191,77 @@ class TestTwoPhasePlacement(unittest.TestCase):
                 self.assertEqual(len(create_ops), n)
                 self.assertEqual(len(run_ops), n)
                 self.assertLess(max(create_ops), min(run_ops))
+
+    def test_multi_tab_grid_creates_exact_n_panes_across_balanced_tabs_before_first_run(self):
+        for n, expected_tabs in ((7, 2), (10, 2), (12, 2), (15, 3)):
+            with self.subTest(n=n):
+                calls: list[tuple[str, ...]] = []
+                tab_labels: list[str] = []
+                seq = 0
+
+                def fake(*args, **_):
+                    nonlocal seq
+                    calls.append(args)
+                    if args[:2] == ("pane", "get"):
+                        return {"pane": {"pane_id": "p-caller", "terminal_id": "term_abc123", "workspace_id": "ws_2"}}
+                    if args[:2] == ("pane", "layout"):
+                        return {"layout": {"area": {"width": 206, "height": 59}}}
+                    if args[:2] == ("tab", "create"):
+                        seq += 1
+                        if "--label" in args:
+                            tab_labels.append(args[args.index("--label") + 1])
+                        return {"root_pane": {"pane_id": f"p-{seq}"}}
+                    if args[:2] == ("pane", "split"):
+                        seq += 1
+                        return {"pane": {"pane_id": f"p-{seq}"}}
+                    return {}
+
+                lanes = [f"lane-{i}" for i in range(1, n + 1)]
+                created: dict[str, str] = {}
+                with patch.object(herdr, "_herdr", side_effect=fake):
+                    warnings = herdr.place(
+                        self.CTX, lanes, "/tmp/work",
+                        lambda lane: f"run-{lane}",
+                        lambda lane, pane: created.update({lane: pane}),
+                    )
+                self.assertEqual(warnings, [])
+                self.assertEqual(len(created), n)
+                self.assertEqual(len(set(created.values())), n)
+                self.assertEqual(len(tab_labels), expected_tabs)
+                for idx, label in enumerate(tab_labels, start=1):
+                    self.assertIn(f"{idx}/{expected_tabs}:", label)
+                create_ops = [i for i, c in enumerate(calls) if c[:2] in (("tab", "create"), ("pane", "split"))]
+                run_ops = [i for i, c in enumerate(calls) if c[:2] == ("pane", "run")]
+                self.assertEqual(len(create_ops), n)
+                self.assertEqual(len(run_ops), n)
+                self.assertLess(max(create_ops), min(run_ops))
+
+    def test_auto_mode_fallback_records_and_prints_reason(self):
+        import io
+        from contextlib import redirect_stdout
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            base = root / "fallback"
+            base.mkdir()
+            (base / "PACKET.md").write_text("# R\nProof target: evidence/t.txt\n", encoding="utf-8")
+            (base / "PROMPT.md").write_text("RESULT_REQUIRE: VERDICT\n", encoding="utf-8")
+            (base / "evidence").mkdir()
+            (base / "evidence" / "t.txt").write_text("TOK\n", encoding="utf-8")
+            reason = "pane p1 layout is 80 by 24; placement needs at least 100 by 14"
+            buf = io.StringIO()
+            with patch.object(runmod, "ROOT", root), \
+                    patch.object(runmod.herdr, "resolve_caller", return_value=(None, reason)), \
+                    patch.object(runmod.subprocess, "Popen", side_effect=OSError("no-spawn")), \
+                    patch.object(runmod, "_wait", return_value=0), \
+                    redirect_stdout(buf):
+                rc = runmod.start(base, [Lane("codex", "gpt-6.3-astra", "low")], "auto", "other",
+                                  False, None, None, set(), True)
+            self.assertEqual(rc, 0)
+            self.assertIn("HERDR FALLBACK TO HEADLESS", buf.getvalue())
+            self.assertIn(reason, buf.getvalue())
+            saved = json.loads((base / "run.json").read_text(encoding="utf-8"))
+            self.assertEqual(saved["mode"], "headless")
+            self.assertEqual(saved["herdr_fallback"], reason)
 
     def test_verify_live_binding_fails_closed_on_terminal_drift_or_missing_pane(self):
         with patch.object(herdr, "_herdr", return_value={"pane": {"pane_id": "p-caller", "terminal_id": "term_OTHER"}}):

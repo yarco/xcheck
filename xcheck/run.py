@@ -109,6 +109,7 @@ def start(base: Path, lanes: list[adapters.Lane], mode: str, orch: str, web: boo
     except ValueError as e:
         raise RunError(str(e)) from None
 
+    requested_mode = mode
     ctx, refusal = herdr.resolve_caller(len(lanes)) if mode in ("auto", "herdr") else (None, "")
     if mode == "herdr" and ctx is None:
         raise RunError(f"Herdr placement unavailable: {refusal}")
@@ -119,6 +120,7 @@ def start(base: Path, lanes: list[adapters.Lane], mode: str, orch: str, web: boo
         # name the observed blocker instead of leaving only the sandbox line.
         detail = f"; Herdr placement unavailable: {refusal}" if refusal else ""
         raise RunError("a Grok orchestrator must use Herdr mode (headless lanes would run in its sandbox)" + detail)
+    herdr_fallback = refusal if (requested_mode == "auto" and ctx is None and refusal) else ""
     mode = "herdr" if ctx else "headless"
     try:
         (base / ".launched").mkdir()
@@ -151,7 +153,7 @@ def start(base: Path, lanes: list[adapters.Lane], mode: str, orch: str, web: boo
               web=web, idle=idle, cap=cap, mode=mode, orch=orch, started=now(), panes={},
               herdr=ctx or {}, capacity=not skip_capacity, forced=sorted(force_lanes),
               epoch=time.time(), roster_free=roster_free or [], roster_default=roster_default,
-              blind=is_blind,
+              blind=is_blind, herdr_fallback=herdr_fallback,
               accounts={n: {"name": a, "store": str(adapters.OPENCODE_ACCOUNTS[a])} for n, a in assigned.items()})
     try:
         for name in run.lanes:
@@ -171,6 +173,8 @@ def start(base: Path, lanes: list[adapters.Lane], mode: str, orch: str, web: boo
     _alive = hold_life(base / "supervisor.alive")
     suffix = " [blind]" if run.blind else ""
     print(f"xcheck: {len(run.lanes)} lanes ({mode}{suffix}) → {', '.join(run.lanes)}", flush=True)
+    if run.herdr_fallback:
+        print(f"xcheck: HERDR FALLBACK TO HEADLESS — {run.herdr_fallback}", flush=True)
     if run.accounts and not run.blind:
         print("xcheck: OpenCode accounts → " + ", ".join(f"{n}: {a['name']}" for n, a in run.accounts.items()), flush=True)
     if run.capacity:
@@ -436,6 +440,10 @@ def detach(argv: list[str], base: Path) -> int:
             _emit_neutrality_warnings(base / ".packet" / "PACKET.md")
             try:
                 run = Run.load(base)
+                if run.herdr_fallback:
+                    print(f"xcheck: HERDR FALLBACK TO HEADLESS — {run.herdr_fallback}", flush=True)
+                elif run.mode == "herdr":
+                    print(f"xcheck: Herdr panes enabled ({len(run.lanes)} lanes)", flush=True)
                 admit_deadline = min(deadline, time.time() + ADMIT_WAIT)
                 while time.time() < admit_deadline and _unadmitted_default_lanes(run):
                     time.sleep(POLL)

@@ -112,7 +112,7 @@ A verified binding must have this shape, with identities established from curren
 }
 ```
 
-Exit 0 is required for a verified result. Other states/exit codes, missing fields, malformed output or a helper timeout cannot establish identity. xcheck then reads that exact socket/session/pane's layout and requires at least 176×14 plus readable cells for the selected lane count (a right-hand side column of `>= 66×12` for up to 3 lanes, or a dedicated tab grid of `<= 3` rows with cells `>= 72×12`). Auto mode falls back to headless; explicit Herdr mode refuses with the observed reason.
+Exit 0 is required for a verified result. Other states/exit codes, missing fields, malformed output or a helper timeout cannot establish identity. xcheck then reads that exact socket/session/pane's layout and requires at least 100×14 plus readable cells for the selected lane count (a right-hand side column of `>= 66×12` for up to 3 lanes when width is `>= 176`, or one to four evenly balanced dedicated tab grids of `<= 3` rows with cells `>= 72×12`). Auto mode falls back to headless only on a blocker and prints `HERDR FALLBACK TO HEADLESS — <reason>` immediately at launch; explicit Herdr mode refuses with the observed reason.
 
 The adapter owns identity verification. A static JSON script is not a valid live verifier. Do not infer identity from focus, titles, cwd, an inherited `HERDR_ENV=1`, or a root session ID shared by a fork. Publish your own verifier separately only after reviewing its machine assumptions. The public runner intentionally does not copy an operator's private verifier.
 

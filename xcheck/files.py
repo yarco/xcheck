@@ -140,6 +140,7 @@ class Run:
     roster_free: list[str] = field(default_factory=list)
     roster_default: list[str] | None = None
     blind: bool = False
+    herdr_fallback: str = ""
 
     def lane(self, name: str) -> Lane:
         return self.lanes[name]
@@ -177,6 +178,8 @@ class Run:
         }
         if self.roster_default is not None:
             payload["roster_default"] = self.roster_default
+        if self.herdr_fallback:
+            payload["herdr_fallback"] = self.herdr_fallback
         atomic_write(self.base / "run.json", json.dumps(payload, indent=2))
 
     @classmethod
@@ -194,6 +197,7 @@ class Run:
             roster_free=d.get("roster_free", []),
             roster_default=saved_default if isinstance(saved_default, list) else None,
             blind=bool(d.get("blind", False)),
+            herdr_fallback=str(d.get("herdr_fallback") or ""),
             workspaces=d.get("workspaces", {
                 n: str(Path(os.path.realpath(ROOT)) / ".lanes" / Lane.from_json(v).pool / n)
                 for n, v in d["lanes"].items()

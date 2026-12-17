@@ -22,12 +22,14 @@ from . import environment
 from .files import atomic_write, hold_life
 
 MIN_WIDTH, MIN_HEIGHT = 176, 14
+MIN_TAB_WIDTH = 100
 WALL_RATIO = 0.62  # existing (orchestrator) pane keeps 62%
 SIDE_MAX_LANES = 3
 MIN_SIDE_CELL_WIDTH = 66
 MIN_GRID_CELL_WIDTH = 72
 MIN_CELL_HEIGHT = 12
 MAX_GRID_ROWS = 3
+MAX_GRID_TABS = 4
 CONTEXT_HELPER = Path.home() / ".agents" / "bin" / "herdr-caller-context"
 
 
@@ -39,6 +41,7 @@ class LayoutPlan:
     cell_width: int = 0
     cell_height: int = 0
     reason: str = ""
+    tabs: int = 1
 
 
 class HerdrError(Exception):
@@ -72,30 +75,7 @@ class HerdrPlacementError(HerdrError):
         self.warnings = tuple(warnings)
 
 
-def plan_layout(n: int, width: int, height: int) -> LayoutPlan:
-    """Choose a readable Herdr topology for `n` lanes in a `width x height` terminal.
-
-    - 1..3 lanes stay in a right-hand side column beside the orchestrator when
-      the side column cells meet the minimum readable dimensions (`>=66x12`).
-    - Larger runs (or wide-but-short terminals where stacked side rows fall
-      below `12` rows) move into a dedicated Herdr tab grid (`<=3` rows, cells
-      `>=72x12`), picking the candidate that maximizes minimum normalized
-      clearance across both axes.
-    - Layouts too small to hold readable cells fall back cleanly to `headless`.
-    """
-    if n <= 0:
-        return LayoutPlan("headless", 0, 0, reason="no lanes selected")
-    if width < MIN_WIDTH or height < MIN_HEIGHT:
-        return LayoutPlan(
-            "headless", 0, 0,
-            reason=f"layout is {width} by {height}; placement needs at least {MIN_WIDTH} by {MIN_HEIGHT}",
-        )
-    if n <= SIDE_MAX_LANES:
-        side_w = int(width * (1.0 - WALL_RATIO))
-        cell_h = height // n
-        if side_w >= MIN_SIDE_CELL_WIDTH and cell_h >= MIN_CELL_HEIGHT:
-            return LayoutPlan("side_column", rows=n, cols=1, cell_width=side_w, cell_height=cell_h)
-
+def _best_single_tab_grid(n: int, width: int, height: int, *, tabs: int = 1) -> LayoutPlan | None:
     best: LayoutPlan | None = None
     best_key: tuple[float, int, int] | None = None
     for rows in range(1, min(MAX_GRID_ROWS, n) + 1):
@@ -108,13 +88,46 @@ def plan_layout(n: int, width: int, height: int) -> LayoutPlan:
         key = (score, -rows, cell_w * cell_h)
         if best_key is None or key > best_key:
             best_key = key
-            best = LayoutPlan("tab_grid", rows=rows, cols=cols, cell_width=cell_w, cell_height=cell_h)
-    if best is not None:
-        return best
+            best = LayoutPlan(
+                "tab_grid", rows=rows, cols=cols, cell_width=cell_w, cell_height=cell_h, tabs=tabs,
+            )
+    return best
+
+
+def plan_layout(n: int, width: int, height: int) -> LayoutPlan:
+    """Choose a readable Herdr topology for `n` lanes in a `width x height` terminal.
+
+    - 1..3 lanes stay in a right-hand side column beside the orchestrator when
+      the window is wide enough (`>=176x14`) and side cells meet `>=66x12`.
+    - Larger runs, narrow desktop windows (`>=100x14`), or wide-but-short
+      terminals move into one or more dedicated Herdr tab grids (`<=3` rows per
+      tab, cells `>=72x12`, up to `MAX_GRID_TABS` evenly balanced tabs),
+      picking the fewest tabs and maximizing minimum normalized clearance.
+    - Layouts too small to hold readable cells fall back cleanly to `headless`.
+    """
+    if n <= 0:
+        return LayoutPlan("headless", 0, 0, reason="no lanes selected")
+    if width < MIN_TAB_WIDTH or height < MIN_HEIGHT:
+        return LayoutPlan(
+            "headless", 0, 0,
+            reason=f"layout is {width} by {height}; placement needs at least {MIN_TAB_WIDTH} by {MIN_HEIGHT}",
+        )
+    if n <= SIDE_MAX_LANES and width >= MIN_WIDTH:
+        side_w = int(width * (1.0 - WALL_RATIO))
+        cell_h = height // n
+        if side_w >= MIN_SIDE_CELL_WIDTH and cell_h >= MIN_CELL_HEIGHT:
+            return LayoutPlan("side_column", rows=n, cols=1, cell_width=side_w, cell_height=cell_h, tabs=1)
+
+    for tabs in range(1, min(MAX_GRID_TABS, n) + 1):
+        max_per_tab = (n + tabs - 1) // tabs
+        best = _best_single_tab_grid(max_per_tab, width, height, tabs=tabs)
+        if best is not None:
+            return best
     return LayoutPlan(
         "headless", 0, 0,
         reason=(f"layout is {width} by {height}; cannot fit {n} readable panes "
-                f"(need cells >= {MIN_GRID_CELL_WIDTH} by {MIN_CELL_HEIGHT} in <= {MAX_GRID_ROWS} rows)"),
+                f"(need cells >= {MIN_GRID_CELL_WIDTH} by {MIN_CELL_HEIGHT} "
+                f"in <= {MAX_GRID_ROWS} rows across <= {MAX_GRID_TABS} tabs)"),
     )
 
 
@@ -279,55 +292,69 @@ def place(ctx: dict, lanes: list[str], cwd: str, command_for, created, *,
         created(lane, pane)
 
     if plan.kind == "tab_grid":
-        rows = max(1, min(plan.rows, n))
-        base_cols, extra = divmod(n, rows)
-        row_lanes: list[list[str]] = []
-        cursor = 0
-        for r in range(rows):
-            count = base_cols + (1 if r < extra else 0)
-            row_lanes.append(lanes[cursor:cursor + count])
-            cursor += count
+        tabs = max(1, min(plan.tabs, n))
+        base_per_tab, extra_tabs = divmod(n, tabs)
+        tab_groups: list[list[str]] = []
+        t_cursor = 0
+        for t in range(tabs):
+            count = base_per_tab + (1 if t < extra_tabs else 0)
+            tab_groups.append(lanes[t_cursor:t_cursor + count])
+            t_cursor += count
 
         workspace_id = live_pane.get("workspace_id")
         ws = workspace_id if isinstance(workspace_id, str) and workspace_id else None
-        row_anchors: dict[int, str] = {}
-        try:
-            root = _create_tab(cwd, ctx, label=f"xcheck ({n} lanes)", workspace_id=ws)
-            row_anchors[0] = root
-            record(row_lanes[0][0], root)
-        except HerdrError as e:
-            raise HerdrPlacementError(
-                row_lanes[0][0], False, f"tab creation failed for {row_lanes[0][0]}: {e}",
-                unlaunched_lanes=tuple(created_order),
-            ) from e
 
-        for k, row_idx in enumerate(reversed(range(1, rows)), start=1):
-            lane = row_lanes[row_idx][0]
+        for tab_idx, tab_lanes in enumerate(tab_groups, start=1):
+            t_n = len(tab_lanes)
+            rows = max(1, min(plan.rows, t_n))
+            base_cols, extra = divmod(t_n, rows)
+            row_lanes: list[list[str]] = []
+            cursor = 0
+            for r in range(rows):
+                count = base_cols + (1 if r < extra else 0)
+                row_lanes.append(tab_lanes[cursor:cursor + count])
+                cursor += count
+
+            label = (f"xcheck ({tab_idx}/{tabs}: {t_n} lanes)" if tabs > 1
+                     else f"xcheck ({t_n} lanes)")
+            row_anchors: dict[int, str] = {}
             try:
-                anchor = _split(root, "down", round((rows - k) / (rows - k + 1), 3), cwd, ctx)
-                row_anchors[row_idx] = anchor
-                record(lane, anchor)
+                root = _create_tab(cwd, ctx, label=label, workspace_id=ws)
+                row_anchors[0] = root
+                record(row_lanes[0][0], root)
             except HerdrError as e:
                 raise HerdrPlacementError(
-                    lane, False, f"pane split failed for {lane}: {e}",
+                    row_lanes[0][0], False, f"tab creation failed for {row_lanes[0][0]}: {e}",
                     unlaunched_lanes=tuple(created_order),
                 ) from e
 
-        for row_idx, r_lanes in enumerate(row_lanes):
-            m = len(r_lanes)
-            if m <= 1:
-                continue
-            anchor = row_anchors[row_idx]
-            for k, col_idx in enumerate(reversed(range(1, m)), start=1):
-                lane = r_lanes[col_idx]
+            for k, row_idx in enumerate(reversed(range(1, rows)), start=1):
+                lane = row_lanes[row_idx][0]
                 try:
-                    cell = _split(anchor, "right", round((m - k) / (m - k + 1), 3), cwd, ctx)
-                    record(lane, cell)
+                    anchor = _split(root, "down", round((rows - k) / (rows - k + 1), 3), cwd, ctx)
+                    row_anchors[row_idx] = anchor
+                    record(lane, anchor)
                 except HerdrError as e:
                     raise HerdrPlacementError(
                         lane, False, f"pane split failed for {lane}: {e}",
                         unlaunched_lanes=tuple(created_order),
                     ) from e
+
+            for row_idx, r_lanes in enumerate(row_lanes):
+                m = len(r_lanes)
+                if m <= 1:
+                    continue
+                anchor = row_anchors[row_idx]
+                for k, col_idx in enumerate(reversed(range(1, m)), start=1):
+                    lane = r_lanes[col_idx]
+                    try:
+                        cell = _split(anchor, "right", round((m - k) / (m - k + 1), 3), cwd, ctx)
+                        record(lane, cell)
+                    except HerdrError as e:
+                        raise HerdrPlacementError(
+                            lane, False, f"pane split failed for {lane}: {e}",
+                            unlaunched_lanes=tuple(created_order),
+                        ) from e
     else:
         try:
             first = _split(ctx["pane"], "right", WALL_RATIO, cwd, ctx)

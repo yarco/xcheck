@@ -980,7 +980,7 @@ class HerdrOwnership(unittest.TestCase):
 
     def test_caller_needs_a_verified_binding_and_readable_layout_of_sufficient_size(self):
         with patch.object(self.herdr.subprocess, "run", return_value=self.probe()):
-            for layout in (None, {}, {"area": {"width": 100, "height": 64}}, {"area": {"width": 210}}):
+            for layout in (None, {}, {"area": {"width": 80, "height": 24}}, {"area": {"width": 210}}):
                 with self.subTest(layout=layout), patch.object(self.herdr, "_herdr", return_value={"layout": layout}):
                     self.assertIsNone(self.herdr.caller())
             with patch.object(self.herdr, "_herdr", return_value={"layout": {"area": {"width": 210, "height": 64}}}):
@@ -1001,13 +1001,13 @@ class HerdrOwnership(unittest.TestCase):
                 api.assert_not_called()
 
     def test_refusal_names_the_observed_blocker(self):
-        small = {"layout": {"area": {"width": 120, "height": 59}}}
+        small = {"layout": {"area": {"width": 80, "height": 24}}}
         with patch.object(self.herdr.subprocess, "run", return_value=self.probe()), \
                 patch.object(self.herdr, "_herdr", return_value=small):
             ctx, reason = self.herdr.resolve_caller()
         self.assertIsNone(ctx)
-        self.assertIn("120 by 59", reason)
-        self.assertIn("176 by 14", reason)
+        self.assertIn("80 by 24", reason)
+        self.assertIn("100 by 14", reason)
         self.assertNotIn("server unreadable", reason)
         self.assertNotIn("unconfirmed", reason)
 
