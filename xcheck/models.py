@@ -343,12 +343,20 @@ def native_config(provider: str, payload: dict, *, authenticated: bool = False) 
 
 
 EXPERIENTIAL_KEYCHAIN = ("xcheck-experiential-api-key", "xcheck")
+KILO_KEYCHAIN = ("xcheck-kilo-api-key", "xcheck")
 
 
 def _keychain_experiential_key() -> str | None:
+    return _keychain_secret(*EXPERIENTIAL_KEYCHAIN)
+
+
+def _keychain_kilo_key() -> str | None:
+    return _keychain_secret(*KILO_KEYCHAIN)
+
+
+def _keychain_secret(service: str, account: str) -> str | None:
     if sys.platform != "darwin":
         return None
-    service, account = EXPERIENTIAL_KEYCHAIN
     try:
         p = subprocess.run(["security", "find-generic-password", "-a", account, "-w", "-s", service],
                            capture_output=True, text=True, timeout=10, stdin=subprocess.DEVNULL)
@@ -366,6 +374,16 @@ def experiential_key() -> str | None:
     if env_val:
         return env_val
     return _keychain_experiential_key()
+
+
+def kilo_key() -> str | None:
+    """Resolve the Kilo account token from the macOS login Keychain, else KILO_API_KEY.
+
+    Kilo account tokens expire and are replaced by a new sign-in. The Keychain
+    item holds the current token; an inherited environment (a long-lived Herdr
+    pane or shell) keeps whichever token existed when it started, so it is only
+    a fallback for hosts without the item."""
+    return _keychain_kilo_key() or os.environ.get("KILO_API_KEY", "").strip() or None
 
 
 def _fetch_native(provider: str, key: str | None = None):

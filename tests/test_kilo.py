@@ -37,6 +37,9 @@ class Catalog(unittest.TestCase):
         p = patch.object(files, "ROOT", self.work)
         p.start()
         self.addCleanup(p.stop)
+        keychain = patch.object(models, "_keychain_kilo_key", return_value=None)  # isolate from the host's item
+        keychain.start()
+        self.addCleanup(keychain.stop)
 
     def test_free_requires_anonymous_access_and_every_reported_charge_zero(self):
         for changes in ({"isFree": False}, {"isFree": None},

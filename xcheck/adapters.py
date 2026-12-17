@@ -381,9 +381,9 @@ def _opencode_env(lane: Lane) -> dict[str, str]:
         return {}
     provider = lane.model.split("/", 1)[0]
     if provider in NATIVE_FREE_PROVIDERS:
-        from .models import experiential_key, native_env
+        from .models import experiential_key, kilo_key, native_env
         try:  # an operator's provider key reaches that provider's lanes only
-            key = experiential_key() if provider == "experiential" else (os.environ.get("KILO_API_KEY") or None)
+            key = experiential_key() if provider == "experiential" else kilo_key()
             return native_env(lane.model, key)
         except (OSError, ValueError, subprocess.SubprocessError) as error:
             raise Unavailable(f"inventory-unknown: free-provider admission failed ({_clip(str(error), 200)})") from error
