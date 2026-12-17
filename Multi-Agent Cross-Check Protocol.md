@@ -146,7 +146,7 @@ See [Cline discovery and completion](docs/reference.md#cline-free-models).
 
 ### Additional free providers through OpenCode
 
-Kilo and Experiential use the native OpenCode ACP lane with an isolated store. Kilo works anonymously or with the operator's `KILO_API_KEY` account token when exported; Experiential requires `EXPLABS_API_KEY` and admits only dedicated `:free` zero-price wire IDs (which stop with `429 free_limit_reached` instead of spending credits).
+Kilo and Experiential use the native OpenCode ACP lane with an isolated store. Kilo works anonymously or with the operator's Kilo account token, read at lane launch from the macOS login Keychain item `xcheck-kilo-api-key` / `xcheck` (else an exported `KILO_API_KEY`), so a renewed token reaches lanes without restarting shells or Herdr panes; Experiential requires `EXPLABS_API_KEY` and admits only dedicated `:free` zero-price wire IDs (which stop with `429 free_limit_reached` instead of spending credits).
 Select them explicitly or from the automatic free roster. Admission rechecks free
 eligibility. Other providers retain their own access requirements.
 See [provider and optional-roster contracts](docs/reference.md#additional-free-providers-through-opencode).
