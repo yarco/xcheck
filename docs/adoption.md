@@ -61,18 +61,20 @@ Use [examples/PROMPT.md](../examples/PROMPT.md) as the answer schema. It has exa
 
 For design comparisons, freeze your plan under a neutral filename. Tell each reviewer to record its own design before opening the candidate. For a follow-up, stage the focused delta and decision lineage; place prior rulings in a separate file to be opened after the reviewer's independent view. This sequencing is an instruction, not access isolation.
 
-## 4. Launch and retain the wait
+## 4. Launch, review in parallel and wait
 
 Example for a Claude orchestrator using an existing Codex subscription:
 
 ```bash
 xcheck run --base /tmp/agent-offload/preferences-review-1 --orch claude \
-  --lanes codex:gpt-6.2-sol:high --web packet
+  --lanes codex:gpt-6.2-sol:high --web packet --detach
+# Review .packet and save ORCHESTRATOR.md before opening answers.
+xcheck wait --base /tmp/agent-offload/preferences-review-1
 ```
 
 Leave placement unset: auto chooses verified Herdr panes when available, otherwise headless. `--mode headless` is an explicit operator choice or placement smoke. The toy packet needs no retrieval. Packet mode is not a firewall; general MCP/shell access differs by lane.
 
-Record BASE, exact roster and command in your task tracker or conversation before launch. Retain one host operation or verified background completion callback. The [Run it table](../Multi-Agent%20Cross-Check%20Protocol.md#run-it) specifies each orchestrator's form. Host tools vary: a `.done` file does not itself resume a model. If your host cannot retain a wait or callback, detach and disclose collection pending. Do not promise automatic return or schedule repeated master-model status turns.
+Record BASE, exact roster and command in your task tracker or conversation before launch. Immediately after launch, review the captured packet yourself while the peers run. Save `BASE/ORCHESTRATOR.md` outside the packet before reading any results. Retain one host operation or verified background completion callback for the remaining wait. The [Run it table](../Multi-Agent%20Cross-Check%20Protocol.md#run-it) specifies each orchestrator's form. Host tools vary: a `.done` file does not itself resume a model. If your host cannot retain a wait or callback, detach and disclose collection pending. Do not promise automatic return or schedule repeated master-model status turns.
 
 `run --detach` starts collection; `wait --base B` reattaches without relaunching. No default timeout is inferred from silence. An explicit `--cap` bounds admission and work; `--idle` can kill a working silent model. Use either only as an operator-selected cancellation policy. Interrupting the subscriber detaches; use `cancel --reason` to stop owned lanes.
 
@@ -93,7 +95,7 @@ Report every non-done lane and all policy/MCP diagnostics, including diagnostics
 
 Check each finding's premises against the source. Reject a claim as wrong only when an observation contradicts it. Record missing evidence as uncertainty. Judge each proposed repair separately. For a simplification, verify the claimed maintenance cost and check the behavior the repair must preserve. Reuse relevant existing checks. Decide each finding on its evidence, regardless of how many lanes raise it. Report lanes with unusable answers as coverage gaps. See the protocol's [admission and verification rules](../Multi-Agent%20Cross-Check%20Protocol.md#merge).
 
-Write `CONSENSUS.md` with one decision line; confirmed/rejected/uncertain findings with lane provenance; selected repairs and their verification; rejected repairs and reasons; coverage gaps. [The example](../examples/CONSENSUS.example.md) is illustrative, not a recorded live review. Report uncertain rows to the operator. Another paid/subscription round is justified only by useful evidence still missing, not by a desire to ratify a deterministic repair.
+Write `CONSENSUS.md` with one decision line; confirmed/rejected/uncertain findings with distinct orchestrator and peer provenance; selected repairs and their verification; rejected repairs and reasons; coverage gaps. [The example](../examples/CONSENSUS.example.md) is illustrative, not a recorded live review. Report uncertain rows to the operator. Another paid/subscription round is justified only by useful evidence still missing, not by a desire to ratify a deterministic repair.
 
 ## What is included
 

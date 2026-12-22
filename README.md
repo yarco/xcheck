@@ -61,9 +61,9 @@ A real run consumes the selected native subscription or provider allowance. A ze
 
 1. Stage whole source files, provenance, task and output schema. Put an unpredictable token in the proof target last.
 2. Launch once. Every lane receives the same captured packet. The orchestrator's own harness cannot be a peer.
-3. Retain one host wait or a verified completion callback. Silence is pending; there is no default review timeout. Interrupting a waiter detaches it.
+3. While peers work, review the captured packet yourself and save `ORCHESTRATOR.md` before opening any peer findings. Retain one wait or a verified callback for remaining work. Silence is pending; there is no default review timeout. Interrupting a waiter detaches it.
 4. Collect final assistant messages only after native turn completion. Validate heading, review text, proof and final marker. Report every skipped, failed or invalid lane.
-5. Open the real files to check findings' premises. Record confirmed, rejected and uncertain rulings in `CONSENSUS.md`; verify each admitted repair independently.
+5. Open the real files to check findings' premises. Record confirmed, rejected and uncertain rulings in `CONSENSUS.md`, distinguishing orchestrator findings from peer findings; verify each admitted repair independently.
 
 `done` means the answer met the output contract. It does not mean the reviewer was correct, read every file, stayed within all instructions, or supplied independent evidence.
 
