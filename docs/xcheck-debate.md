@@ -12,7 +12,10 @@ Use a single review when a local check can settle the question. Before spending,
 record the decision, baseline, constraints, success measure, allowed experiments
 and maximum rounds. With four peers, three rounds can cost twelve reviewer turns.
 Existing roster, admission, reporting, waiting and cancellation rules apply each
-time. The round budget adds no timeout or automatic retry.
+time. Review each round's frozen packet yourself while its peers run. Save that
+round's `ORCHESTRATOR.md` before reading its answers. Adjudicate your findings
+separately, never as an extra blind ID or a peer reply. The round budget adds no
+timeout or automatic retry.
 
 ## How peers debate
 
@@ -53,7 +56,9 @@ one=/tmp/agent-offload/batch-proposals
 two=/tmp/agent-offload/batch-objections
 three=/tmp/agent-offload/batch-replies
 xcheck debate prepare --packet "$template" --base "$one"
-xcheck run --base "$one" --orch "$orch" --web packet
+xcheck run --base "$one" --orch "$orch" --web packet --detach
+# Review "$one/.packet" and save "$one/ORCHESTRATOR.md" before collecting.
+xcheck wait --base "$one"
 ```
 
 Use the normal roster, or select at least two peers with `--lanes`. Keep blind
@@ -133,13 +138,17 @@ data. Do not forward transcripts, proof tokens, diagnostics or named decisions.
 ```sh
 # After the opening merge and template update
 xcheck debate prepare --packet "$template" --base "$two" --after "$one"
-xcheck run --base "$two" --orch "$orch" --web packet
+xcheck run --base "$two" --orch "$orch" --web packet --detach
+# Independently review the objections packet and save "$two/ORCHESTRATOR.md".
+xcheck wait --base "$two"
 # Repeat the blind adjudication, reveal and merge for round two.
 xcheck debate report "$one" "$two"
 
 # Only for remaining objections, after updating the template again
 xcheck debate prepare --packet "$template" --base "$three" --after "$one" "$two"
-xcheck run --base "$three" --orch "$orch" --web packet
+xcheck run --base "$three" --orch "$orch" --web packet --detach
+# Independently review the replies packet and save "$three/ORCHESTRATOR.md".
+xcheck wait --base "$three"
 # Repeat the blind adjudication, reveal and merge for round three.
 xcheck debate report "$one" "$two" "$three"
 ```
