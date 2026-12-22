@@ -47,6 +47,36 @@ class Settlement(unittest.TestCase):
         self.assertIn('| done |', output.call_args.args[0])
         self.assertNotIn('| running |', output.call_args.args[0])
 
+    def test_first_visible_run_is_already_under_supervisor_custody(self):
+        peer = adapters.parse_lane('codex:example:high')
+        save = files.Run.save
+        observed = []
+
+        def observe(current):
+            save(current)
+            observed.append(files.is_alive(current.base / 'supervisor.alive'))
+
+        with patch.object(run, 'ROOT', self.root), patch.object(files.Run, 'save', observe), \
+             patch.object(run.subprocess, 'Popen', side_effect=OSError('cannot spawn')), \
+             patch.object(run.signal, 'signal'):
+            run.start(self.base, [peer], 'headless', 'other', False, None, None, set(), True)
+        self.assertEqual(observed, [True])
+
+    def test_failed_launch_record_leaves_base_reusable(self):
+        before = set(self.base.iterdir())
+        with patch.object(run, 'ROOT', self.root), patch.object(files.Run, 'save', side_effect=OSError):
+            with self.assertRaises(OSError):
+                run.start(self.base, [adapters.parse_lane('codex:example:high')], 'headless',
+                          'other', False, None, None, set(), True)
+        self.assertEqual(set(self.base.iterdir()), before)
+
+    def test_nonpositive_wait_does_not_subscribe(self):
+        self.current()
+        with patch.object(run, 'is_alive', side_effect=AssertionError('subscribed')):
+            for timeout in (0, -1):
+                with self.assertRaisesRegex(run.RunError, 'timeout'):
+                    run.wait(self.base, timeout)
+
     def test_observers_do_not_overwrite_published_status(self):
         current, peer = self.current()
         run.publish_status(current)
@@ -87,6 +117,39 @@ class Settlement(unittest.TestCase):
         before = (current.lane_dir(peer.name) / 'exit.json').read_bytes()
         run._write_exit(current, peer.name, 'failed', 'late error')
         self.assertEqual(before, (current.lane_dir(peer.name) / 'exit.json').read_bytes())
+
+    def test_completion_written_between_quiet_select_and_exit_poll_is_drained(self):
+        current, peer = self.current()
+        shutil.copytree(self.base, self.base / '.packet', ignore=shutil.ignore_patterns('.packet'))
+        selector = lane.selectors.DefaultSelector()
+        select = selector.select
+        popen = lane.subprocess.Popen
+
+        def spawn(*args, **kwargs):
+            child = popen(*args, **kwargs)
+
+            def select_on_boundary(timeout):
+                # The first select timed out just before the final write and exit.
+                selector.select = select
+                child.wait(timeout=5)
+                return []
+
+            selector.select = select_on_boundary
+            return child
+
+        previous = {s: signal.getsignal(s) for s in files.STOP_SIGNALS}
+        try:
+            with patch.object(lane, 'ROOT', self.root), patch.object(lane, 'DRAIN', 0), \
+                 patch.object(lane.Run, 'workspace', return_value=self.root / 'work'), \
+                 patch.dict(os.environ, {'PATH': f'{self.bin}:{os.environ["PATH"]}', 'FAKE_MODE': 'ok'}), \
+                 patch.object(lane.selectors, 'DefaultSelector', return_value=selector), \
+                 patch.object(lane.subprocess, 'Popen', side_effect=spawn):
+                lane.run_lane(self.base, peer.name)
+            record = json.loads((current.lane_dir(peer.name) / 'exit.json').read_text())
+            self.assertEqual(record['status'], 'done', record)
+        finally:
+            for s, handler in previous.items():
+                signal.signal(s, handler)
 
     def test_display_failure_preserves_review_and_releases_process_and_pool(self):
         current, peer = self.current()

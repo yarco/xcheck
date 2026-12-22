@@ -19,8 +19,8 @@ def _settled(base: Path) -> tuple[str, dict[str, str], str]:
     if not run.blind:
         raise ValueError(f"{base}: debate needs a blind run")
     reveal = json.loads((base / "reveal.json").read_text(encoding="utf-8"))
-    manifest = json.loads((base / "blind/MANIFEST.json").read_text(encoding="utf-8"))
-    if reveal["xcheck_id"] != manifest["xcheck_id"]:
+    manifest = blind.published_manifest(run)
+    if manifest is None or reveal["xcheck_id"] != manifest["xcheck_id"]:
         raise ValueError(f"{base}: reveal does not match blind manifest")
     adj = base / "ADJUDICATION.blind.md"
     meta = reveal.get("adjudication")

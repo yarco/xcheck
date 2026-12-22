@@ -9,7 +9,7 @@ Optional `~/.config/xcheck/config.json` is read at each command invocation. `XCH
 ```json
 {
   "default_lanes": [
-    "codex:gpt-6.2-sol:high",
+    "codex:gpt-6.3-astra:low",
     "claude:claude-opus-5-5:high"
   ],
   "caller_context_helper": "~/.local/libexec/xcheck-caller-context",

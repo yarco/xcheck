@@ -150,6 +150,10 @@ class PeerReview(unittest.TestCase):
     def test_recovery_backs_off_under_custody_then_publishes(self):
         current, peer = self.current()
         d = current.lane_dir(peer.name)
+        with files.hold_life(d / 'startup.lock'):
+            (d / 'alive').touch()
+            self.assertFalse(run._settle_dead_runner(current, peer.name))
+            self.assertFalse((d / 'exit.json').exists())
         with files.hold_life(d / 'alive'), patch.object(run, 'end_group') as kill:
             self.assertFalse(run._settle_dead_runner(current, peer.name))
             self.assertFalse((d / 'exit.json').exists())

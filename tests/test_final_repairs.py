@@ -278,7 +278,15 @@ class FinalSettlementRepairs(unittest.TestCase):
             sent.assert_not_called()
         self.assertFalse((current.lane_dir(unstarted) / 'exit.json').exists())
         self.assertFalse((current.lane_dir(live) / 'cancel.json').exists())
-        self.assertFalse(files.is_alive(current.lane_dir(unstarted) / 'alive'))  # the lock was released
+        self.assertIsNone(run._runner_alive(current, unstarted, {}))  # still unstarted, not a dead runner
+
+    def test_refused_cancel_during_startup_preserves_other_unstarted_lanes(self):
+        current = self.current(two=True)
+        unstarted, starting = current.lanes
+        with files.hold_life(current.lane_dir(starting) / 'alive'):
+            with self.assertRaisesRegex(run.RunError, 'runner is starting'):
+                run.cancel(current, None, 'operator reason')
+        self.assertIsNone(run._runner_alive(current, unstarted, {}))
 
     def test_a_dead_runner_does_not_veto_cancelling_the_others(self):
         current = self.current(two=True)

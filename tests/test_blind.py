@@ -199,6 +199,12 @@ class BlindUnit(unittest.TestCase):
             blind.reveal(current)
         _write_settled(current, "claude-opus-5-5-high", "invalid", text=BAD_ANSWER, seconds=33,
                        reason="last line is not RESULT_COMPLETE; missing PROOF line")
+        # Readers can arrive after the last lane exits but before the supervisor publishes.
+        self.assertTrue(json.loads(run.status_json(current))["blind"].get("pending"))
+        self.assertNotIn("Adjudicate blind", run.render_status(current))
+        with self.assertRaisesRegex(ValueError, "wait"):
+            blind.reveal(current)
+        self.assertFalse(blind.reveal_path(self.base).exists())
         run.publish_status(current, all_settled=True)
         orig_status = [(self.base / f).read_bytes() for f in ("STATUS.json", "STATUS.md")]
         reviews = json.loads((blind.blind_dir(self.base) / "MANIFEST.json").read_text())["reviews"]

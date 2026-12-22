@@ -408,7 +408,7 @@ class ReportMeters(unittest.TestCase):
             home = Path(tmp)
             (home / '.grok').mkdir()
             (home / '.grok/auth.json').write_text(json.dumps({'test': {'key': 'fixture-token'}}))
-            with patch.object(capacity.Path, 'home', return_value=home), \
+            with patch.object(adapters, 'GROK_AUTH_FILE', home / '.grok/auth.json'), \
                     patch.object(capacity, '_get', return_value=payload) as get, \
                     patch.object(capacity, '_post', return_value=web) as post:
                 reading = capacity.read(adapters.Lane('grok', 'grok-4.7', 'xhigh'))
@@ -524,7 +524,7 @@ class ReportMeters(unittest.TestCase):
             home = Path(tmp)
             (home / '.grok').mkdir()
             (home / '.grok/auth.json').write_text(json.dumps({'test': {'key': 'fixture-token'}}))
-            with patch.object(capacity.Path, 'home', return_value=home), \
+            with patch.object(adapters, 'GROK_AUTH_FILE', home / '.grok/auth.json'), \
                     patch.object(capacity, '_get', return_value=payload), \
                     patch.object(capacity, '_post', side_effect=capacity.LoginRequired(capacity.GROK_REJECTED)):
                 reading = capacity.read(adapters.Lane('grok', 'grok-4.7', 'xhigh'))

@@ -81,6 +81,13 @@ class ClaudeMeter(unittest.TestCase):
                                                      "result": "Failed to authenticate: 401"}, returncode=1)
         self.assertEqual(result.status, "auth-required", result)
 
+    def test_failed_probe_cannot_admit_from_an_earlier_quota_event(self):
+        failure = {"type": "result", "is_error": True, "result": "Service unavailable"}
+        for code, events in [(1, []), (0, [failure]), (1, [failure]), (0, [dict(failure, result="")])]:
+            with self.subTest(code=code, events=events):
+                result, _ = self.reading(self.limits(0.1), *events, returncode=code)
+                self.assertEqual(result.status, "capacity-unknown")
+
     def test_a_rejected_unlisted_limit_leaves_nothing(self):
         event = self.limits(0.1)
         event["rate_limit_info"].update(status="rejected", rateLimitType="seven_day_opus")
@@ -385,8 +392,16 @@ class Discovery(unittest.TestCase):
                         fcntl.flock(other, fcntl.LOCK_EX | fcntl.LOCK_NB)
                 return models.subprocess.CompletedProcess(args, 0, '{"data":[]}', "")
             with patch.object(models.subprocess, "run", side_effect=listing), \
-                    patch.object(models, "serve_metadata", return_value={}):
-                self.assertEqual(models.client_metadata(), {})
+                    patch.object(models, "serve_metadata", return_value={"opencode/model": {}}):
+                self.assertIn("opencode/model", models.client_metadata())
+
+    def test_empty_fallback_is_unconfirmed_not_a_successful_listing(self):
+        empty = subprocess.CompletedProcess(["opencode"], 0, '{"data":[]}', "")
+        for model, probe in [(None, "serve_metadata"), ("vendor/pin", "acp_metadata")]:
+            with self.subTest(model=model), patch.object(models.subprocess, "run", return_value=empty), \
+                    patch.object(models, probe, return_value={}):
+                with self.assertRaisesRegex(ValueError, "catalog"):
+                    models.client_metadata(model=model)
 
     def test_empty_model_list_falls_back_to_serve_metadata_for_catalog_discovery(self):
         empty = subprocess.CompletedProcess(["opencode"], 0, '{"data":[]}', "")
@@ -396,6 +411,21 @@ class Discovery(unittest.TestCase):
                 patch.object(models, "serve_metadata", return_value=hydrated) as serve:
             self.assertEqual(models.client_metadata(), hydrated)
         serve.assert_called_once()
+
+    def test_native_discovery_waits_for_its_provider_not_the_first_catalog_batch(self):
+        first = {"providerID": "other", "id": "unrelated"}
+        target = {"providerID": "experiential", "id": "vendor/model:free"}
+        listing = subprocess.CompletedProcess(["opencode"], 0, json.dumps({"data": [first]}), "")
+        server = Mock(stdout=iter(["http://127.0.0.1:1234\n", "event.type=model.updated\n"]))
+        server.poll.return_value = None
+        with patch.object(models.subprocess, "run", return_value=listing), \
+                patch.object(models.shutil, "which", return_value="fake-opencode"), \
+                patch.object(models.subprocess, "Popen", return_value=server), \
+                patch.object(models.os, "killpg"), patch.object(models.urllib.request, "build_opener") as build:
+            response = build.return_value.open.return_value.__enter__.return_value
+            response.read.side_effect = [json.dumps({"data": rows}).encode() for rows in ([first], [first, target])]
+            catalog = models.review_metadata("experiential", {"providers": {"experiential": {}}})
+        self.assertIn("experiential/vendor/model:free", catalog)
 
     def test_native_model_api_and_format_failure(self):
         output = json.dumps({"data": [{"providerID": "opencode", "id": "new-free", "capabilities": {"tools": True}},
@@ -474,6 +504,15 @@ class RosterMarks(unittest.TestCase):
                 for r in models_rows if r["selector"].startswith("opencode:opencode/")]}}
         return {"models": models_rows, "warnings": warnings or [], "providers": providers,
                 "sources": {"opencode": {}} if sources is None else sources}
+
+    def test_bare_zen_pins_match_provider_ids_without_changing_lane_identity(self):
+        pins = [adapters.parse_lane("opencode:kept"), adapters.parse_lane("opencode:gone")]
+        report = self.report([{"selector": "opencode:opencode/kept", "state": "ready"}])
+        result = models.classify_roster(report, pins, [])
+        self.assertEqual(result["marks"]["opencode:opencode/kept"], "pinned")
+        self.assertEqual(result["verdicts"], {"opencode:kept": "free", "opencode:gone": "gone"})
+        self.assertEqual(result["missing"], ["opencode:gone"])
+        self.assertEqual(pins[0].model, "kept")
 
     def test_ready_rows_are_marked_and_a_failed_or_empty_read_is_not_missing(self):
         pins = [adapters.Lane("opencode", "opencode/kept"), adapters.Lane("opencode", "opencode/gone"),

@@ -18,11 +18,18 @@ class Lane:
         return base
 
     @property
+    def catalog_model(self) -> str:
+        """Expand bare OpenCode (Zen) selectors only for native and catalog lookups."""
+        if self.kind == "opencode" and "/" not in self.model:
+            return f"opencode/{self.model}"
+        return self.model
+
+    @property
     def pool(self) -> str:
         if self.kind == "agy":
             return "agy-gemini"
         if self.kind == "opencode":
-            provider, _, model = self.model.partition("/") if "/" in self.model else ("opencode", "", self.model)
+            provider, _, model = self.catalog_model.partition("/")
             return f"opencode-zen-{model}" if provider == "opencode" else f"opencode-{provider}"
         return self.kind
 

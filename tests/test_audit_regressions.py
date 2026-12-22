@@ -115,3 +115,40 @@ class ScopedIdentities(unittest.TestCase):
                 self.assertEqual(run.detach([], Path(tmp)), 0)
             self.assertIn("launch unconfirmed", output.getvalue())
             self.assertNotIn("running.", output.getvalue())
+
+    def test_foreground_preflight_outlasts_detached_observation_window(self):
+        import runpy
+        from xcheck import files, validate
+        main = runpy.run_path(str(run.BIN))["main"]
+        with tempfile.TemporaryDirectory() as tmp, patch.object(run.time, "time", return_value=0) as clock:
+            base = Path(tmp)
+            child = SimpleNamespace(pid=123, poll=lambda: None)
+
+            def advance(_):
+                if clock.return_value == 0:
+                    clock.return_value = 31
+                    return
+                files.Run(base, {}, validate.Contract("PROOF", "t", "RESULT_COMPLETE"),
+                          False, 0, None, "headless", "other", "now", {}, {}).save()
+                (base / ".done").touch()
+
+            with patch.object(run.subprocess, "Popen", return_value=child) as spawn, \
+                    patch.object(run.time, "sleep", side_effect=advance), \
+                    patch.object(sys, "argv", ["xcheck", "run", "--orch", "other", "--base", tmp]):
+                self.assertEqual(main(), 0)
+            spawn.assert_called_once()
+            self.assertTrue((base / ".done").is_file())
+
+    def test_already_settled_supervisor_is_not_a_refusal(self):
+        from xcheck import files, validate
+        with tempfile.TemporaryDirectory() as tmp:
+            base = Path(tmp)
+
+            def completed(*args, **kwargs):
+                files.Run(base, {}, validate.Contract("PROOF", "t", "RESULT_COMPLETE"),
+                          False, 0, None, "headless", "other", "now", {}, {}).save()
+                (base / ".done").touch()
+                return SimpleNamespace(pid=123, poll=lambda: 0, returncode=0)
+
+            with patch.object(run.subprocess, "Popen", side_effect=completed):
+                self.assertEqual(run.detach([], base), 0)

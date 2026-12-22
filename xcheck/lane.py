@@ -77,7 +77,9 @@ def run_lane(base: Path, name: str) -> int:
     run = Run.load(base)
     d = run.lane_dir(name)
     outcome = settlement.Outcome(directory=d)
-    _alive = hold_life(d / "alive", wait=True)
+    # Serialize only the transition from never-started to live with cancel.
+    with hold_life(d / "startup.lock", wait=True):
+        _alive = hold_life(d / "alive", wait=True)
     try:  # exit.json already under the lock: cancelled before this runner started
         scrub_runner_env(run.lane(name))
         if (d / "exit.json").exists():
@@ -255,6 +257,7 @@ def _run_lane(run: Run, name: str, outcome: settlement.Outcome) -> int:
                 pane.show(lambda: [pane_header(name, lane.model, lane.effort, proc.pid, now(started))])
                 sel.register(proc.stdout, selectors.EVENT_READ)
                 last = spend_from = time.monotonic()
+                exited_at = None
                 pending = b""
                 progress = activity.Activity(d, lane.kind)
                 while True:
@@ -289,10 +292,15 @@ def _run_lane(run: Run, name: str, outcome: settlement.Outcome) -> int:
                         break
                     if reader.completed:
                         break
-                    # Completion is written before the harness exits, so once it
-                    # has exited, bytes still in flight are drained, then dropped.
-                    if proc.poll() is not None and (not sel.get_map() or time.monotonic() - last > DRAIN):
-                        break
+                    # A quiet select can miss the final write just before poll()
+                    # observes exit. Only post-exit silence counts toward drain.
+                    if proc.poll() is not None:
+                        if not sel.get_map():
+                            break
+                        if exited_at is None:
+                            exited_at = t
+                        elif t - max(exited_at, last) > DRAIN:
+                            break
                 if pending:
                     _consume(reader, pending, progress, pane)
             except _Stop as stop:

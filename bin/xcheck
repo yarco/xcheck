@@ -11,7 +11,7 @@
   xcheck debate prepare --packet DIR --base B [--after B1 [B2]]  stage one round without launching
   xcheck debate report B1 [B2 [B3]]   check revealed debate history and print JSON
   xcheck doctor               check adapter flags and model pins against installed CLIs
-  xcheck capacity [--lanes …] read each lane's quota pool now (no inference)
+  xcheck capacity [--lanes …] read quota now (Claude uses one inference turn per probe)
   xcheck models [--provider ID] [--json] discover recent zero-price coding models
   xcheck install              publish a read-only copy as `xcheck` on PATH (+ Codex rule)
   xcheck lane   --base B --lane NAME   (internal: run one lane)
@@ -81,7 +81,7 @@ def main() -> int:
 
     w = sub.add_parser("wait")
     w.add_argument("--base", required=True, type=Path)
-    w.add_argument("--timeout", type=int, help="return with exit 3 after this many seconds")
+    w.add_argument("--timeout", type=int, help="return with exit 3 after this many seconds (positive)")
     st = sub.add_parser("status")
     st.add_argument("--base", required=True, type=Path)
     st.add_argument("--reveal", action="store_true",
@@ -98,7 +98,8 @@ def main() -> int:
     ac.add_argument("--lane")
     ac.add_argument("--json", action="store_true", help="full native metadata instead of one line per lane")
     sub.add_parser("doctor")
-    cp = sub.add_parser("capacity", help="read each lane's quota pool now (no inference)")
+    meter_help = "Read quota now (Claude uses one inference turn per probe)"
+    cp = sub.add_parser("capacity", help=meter_help, description=meter_help)
     cp.add_argument("--lanes", help="comma list of kind:model[:effort]; default roster")
     md = sub.add_parser("models", help="discover current zero-price tool models; no inference or roster changes")
     md.add_argument("--provider", action="append", help="primary source provider ID (repeatable); default: all configured discovery sources")
@@ -137,7 +138,8 @@ def main() -> int:
                 raise ValueError(str(error)) from None
             return 0
         if a.cmd == "run" and not a.supervisor:
-            code = run.detach([x for x in sys.argv[1:] if x != "--detach"] + ["--supervisor"], a.base)
+            code = run.detach([x for x in sys.argv[1:] if x != "--detach"] + ["--supervisor"],
+                              a.base, foreground=not a.detach)
             return code if code or a.detach else run.wait(a.base, None)
         if a.cmd == "run":
             added = [adapters.parse_lane(s.strip()) for s in a.add]

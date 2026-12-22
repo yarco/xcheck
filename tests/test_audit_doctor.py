@@ -116,6 +116,16 @@ class ExactListedModels(unittest.TestCase):
         self.assertEqual(seen_providers, [{"opencode"}])
         self.assertIn("opencode pin caffeine/router: listed by model API", text)
 
+    def test_bare_zen_roster_entry_uses_the_discovered_zen_catalog(self):
+        offer = "opencode/kept-free"
+        source = {"status": "ok", "client_ids": [offer], "rows": [{"model": "kept-free", "free": True}]}
+        with patch.object(adapters, "OPT_IN", (adapters.Lane("opencode", "kept-free"),)), \
+                patch.object(models, "review_metadata", side_effect=AssertionError("unexpected second lookup")):
+            code, text = self.doctor("grok-4.7", support.devin_catalog(),
+                                     discover=lambda _: {"providers": {"opencode": source}})
+        self.assertEqual(code, 0, text)
+        self.assertIn("free    opencode pin kept-free: listed by model API", text)
+
     def test_opencode_accounts_are_one_line_each(self):
         grok = 'Default model: grok-4.7\nAvailable models:\n  * grok-4.7 (default)\n'
         devin = support.devin_catalog()

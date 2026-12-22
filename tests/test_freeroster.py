@@ -138,12 +138,13 @@ class Selection(unittest.TestCase):
                 self.assertNotIn(adapters.parse_lane(selector), freeroster.load(self.path)[1])
 
     def test_explicit_add_has_priority_over_automatic_family_matches(self):
-        added = adapters.parse_lane("opencode:kilo/vendor/shared-model:free:high")
-        with patch.object(freeroster, "PER_PROVIDER", 2):
-            kept, automatic = freeroster.default_lanes((), "other", self.path.parent, self.path, [added])
-        self.assertEqual(kept, [added])
-        self.assertEqual(len(automatic), 5)
-        self.assertNotIn("shared-model", {freeroster.family(lane) for lane in automatic})
+        for spec in ("opencode:kilo/vendor/shared-model:free:high", "vibe:shared-model:high"):
+            added = adapters.parse_lane(spec)
+            with self.subTest(spec=spec), patch.object(freeroster, "PER_PROVIDER", 2):
+                kept, automatic = freeroster.default_lanes((), "other", self.path.parent, self.path, [added])
+                self.assertEqual(kept, [added])
+                self.assertEqual(len(automatic), 5)
+                self.assertNotIn("shared-model", {freeroster.family(lane) for lane in automatic})
 
     def test_default_pins_refused_even_without_automatic_selection(self):
         for spec in ("opencode:opencode/removed-offer-free", "opencode:opencode/zen-a-free:high"):

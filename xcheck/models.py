@@ -412,7 +412,7 @@ def native_env(model: str, key: str | None = None) -> dict[str, str]:
 
 def roster_price_problem(lane) -> str | None:
     """Require fresh provider-owned zero pricing for automatic OpenCode lanes."""
-    provider, _, ident = lane.model.partition("/") if "/" in lane.model else ("opencode", "", lane.model)
+    provider, _, ident = lane.catalog_model.partition("/")
     if provider in NATIVE_FREE_PROVIDERS:
         return None  # launch builds the provider config from its live free inventory
     source = SOURCES.get(provider)
@@ -441,9 +441,9 @@ def fetch(url: str, *, as_json: bool = True, bearer: str | None = None):
     return json.loads(body) if as_json else body
 
 
-def serve_metadata(*, env: dict | None = None, cwd: Path | None = None, timeout: float = 20.0) -> dict:
-    """Ephemeral local `opencode serve` fallback when `opencode api model.list --standalone`
-    returns `data: []` before async provider/model hydration completes (OpenCode >=2.4.2)."""
+def serve_metadata(*, env: dict | None = None, cwd: Path | None = None, timeout: float = 20.0,
+                   required_provider: str | None = None) -> dict:
+    """Wait for the requested provider, not an unrelated model.updated batch."""
     exe = shutil.which("opencode")
     if not exe:
         return {}
@@ -493,23 +493,13 @@ def serve_metadata(*, env: dict | None = None, cwd: Path | None = None, timeout:
             return data
 
         data = _fetch_models()
-        if not data:
-            wait_start = time.monotonic()
-            last_count, stable = 0, 0
-            while time.monotonic() < deadline:
-                if hydrated.wait(timeout=0.25):
-                    data = _fetch_models()
-                    break
-                if proc.poll() is not None:
-                    break
-                if time.monotonic() - wait_start >= 2.0:
-                    data = _fetch_models()
-                    if data and len(data) == last_count:
-                        stable += 1
-                        if stable >= 2:
-                            break
-                    else:
-                        last_count, stable = len(data), 0
+        while not data or (required_provider and not any(item["providerID"] == required_provider for item in data)):
+            left = deadline - time.monotonic()
+            if left <= 0 or proc.poll() is not None:
+                return {}
+            hydrated.wait(timeout=min(left, 0.5))
+            hydrated.clear()
+            data = _fetch_models()
         return {f"{item['providerID']}/{item['id']}": item for item in data}
     except (OSError, KeyError, TypeError, ValueError):
         return {}
@@ -587,7 +577,8 @@ def acp_metadata(*, env: dict | None = None, cwd: Path | None = None, model: str
         return {}
 
 
-def client_metadata(*, env: dict | None = None, cwd: Path | None = None, model: str | None = None) -> dict:
+def client_metadata(*, env: dict | None = None, cwd: Path | None = None, model: str | None = None,
+                    required_provider: str | None = None) -> dict:
     # Serialize local snapshots, and use a private server so no shared service
     # escapes a lane's process group or workspace sandbox.
     # A cold `serve --stdio` can answer GET /api/model with 503 while plugins
@@ -620,13 +611,21 @@ def client_metadata(*, env: dict | None = None, cwd: Path | None = None, model: 
             catalog = {f"{item['providerID']}/{item['id']}": item for item in data}
         except (KeyError, TypeError, json.JSONDecodeError) as error:
             raise ValueError("OpenCode model API format changed") from error
-        if not catalog:
+        # A generated provider can arrive after the built-in catalog. Absence
+        # of the whole configured provider isn't evidence against a single pin.
+        if model and (provider := model.partition("/")[0]) in NATIVE_FREE_PROVIDERS:
+            required_provider = provider
+
+        def ready(rows: dict) -> bool:
+            return bool(rows) and (not required_provider or any(k.startswith(required_provider + "/") for k in rows))
+
+        if not ready(catalog):
             if model:
-                # OpenCode 2.4.2+'s standalone HTTP model.list can return `data: []`
-                # before async provider/model hydration completes; fall back to a
-                # zero-turn `opencode acp` session probe in the same lane environment.
-                return acp_metadata(env=env, cwd=cwd, model=model)
-            return serve_metadata(env=env, cwd=cwd)
+                catalog = acp_metadata(env=env, cwd=cwd, model=model)
+            else:
+                catalog = serve_metadata(env=env, cwd=cwd, required_provider=required_provider)
+            if not ready(catalog):
+                raise ValueError("OpenCode client catalog unavailable after startup probe")
         return catalog
 
 
@@ -642,7 +641,8 @@ def review_metadata(provider: str, config: dict | None = None, *, model: str | N
         else:
             env = _opencode_env(lane)
         spec = Launch([], None, env_set=env, kind="opencode")
-        return client_metadata(env=lane_env(spec, work), cwd=work, **({"model": model} if model else {}))
+        return client_metadata(env=lane_env(spec, work), cwd=work, model=model,
+                               required_provider=provider if provider in NATIVE_FREE_PROVIDERS else None)
 
 
 def sources(path: Path | None = None) -> dict:
@@ -809,7 +809,7 @@ def pin_status(report: dict, pins) -> dict:
     for lane in pins:
         if lane.kind not in ("opencode", "cline"):
             continue
-        provider, _, ident = lane.model.partition("/") if lane.kind == "opencode" else ("cline", "", lane.model)
+        provider, _, ident = lane.catalog_model.partition("/") if lane.kind == "opencode" else ("cline", "", lane.model)
         read = reads.get(provider) or {}
         verdict = "unknown"
         if read.get("status") == "ok":
@@ -836,8 +836,8 @@ def classify_roster(report: dict, pins, deferred) -> dict:
     `unknown` and prints no missing line; neither may delete a pin. The
     `verdicts` map is the `pin_status` result callers print per pin.
     """
-    pin_set = {f"{lane.kind}:{lane.model}" for lane in pins if lane.kind in ("opencode", "cline")}
-    deferred_set = {f"{lane.kind}:{lane.model}" for lane in deferred if lane.kind in ("opencode", "cline")}
+    pin_set = {f"{lane.kind}:{lane.catalog_model}" for lane in pins if lane.kind in ("opencode", "cline")}
+    deferred_set = {f"{lane.kind}:{lane.catalog_model}" for lane in deferred if lane.kind in ("opencode", "cline")}
     marks = {}
     for row in report.get("models") or []:
         selector = row["selector"]
@@ -850,5 +850,5 @@ def classify_roster(report: dict, pins, deferred) -> dict:
         else:
             marks[selector] = "--add"
     verdicts = pin_status(report, pins)
-    missing = [s for s in sorted(pin_set) if verdicts.get(s) == "gone"]
+    missing = sorted(s for s, verdict in verdicts.items() if verdict == "gone")
     return {"marks": marks, "missing": missing, "verdicts": verdicts}

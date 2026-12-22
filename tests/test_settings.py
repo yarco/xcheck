@@ -14,6 +14,17 @@ from xcheck import adapters, capacity, herdr, install, pools, settings
 
 
 class LocalConfiguration(unittest.TestCase):
+    def test_documented_default_roster_matches_shipped_pins(self):
+        root = Path(__file__).resolve().parents[1]
+        for path in ("Multi-Agent Cross-Check Protocol.md", "docs/reference.md"):
+            text = (root / path).read_text(encoding="utf-8")
+            table = text.split("## Roster\n", 1)[1].strip().split("\n\n", 1)[0]
+            rows = [[value.strip(" `") for value in line.split("|")[1:3]] for line in table.splitlines()[2:]]
+            self.assertEqual(rows, [[lane.name, lane.pool] for lane in adapters.DEFAULT_ROSTER], path)
+        codex = next(l for l in adapters.DEFAULT_ROSTER if l.kind == "codex")
+        for path in ("README.md", "docs/adoption.md"):
+            self.assertIn(f"--lanes codex:{codex.model}:{codex.effort}", (root / path).read_text())
+
     def test_pool_limits_are_positive_integer_overrides(self):
         with tempfile.TemporaryDirectory() as tmp, patch.dict(pools.LIMITS):
             cfg = Path(tmp) / "config.json"

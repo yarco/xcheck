@@ -437,17 +437,7 @@ def materialize(run: Run, *, settled_ts: float | None = None) -> dict:
     ordered, violations, warnings = _ordered_answered(run, key)
     total = len(run.lanes)
     if not ordered:
-        return {
-            "xcheck_id": key["xcheck_id"],
-            "dir": None,
-            "total_lanes": total,
-            "answered_count": 0,
-            "no_answer_count": total,
-            "auto_revealed": True,
-            "policy_violation_count": 0,
-            "policy_warning_count": 0,
-            "reviews": [],
-        }
+        return _empty_manifest(key, total)
     groups = _assign_groups(ordered)
     opaque_fams = _opaque_family_labels(ordered, groups)
     ts = float(time.time() if settled_ts is None else settled_ts)
@@ -517,59 +507,32 @@ def materialize(run: Run, *, settled_ts: float | None = None) -> dict:
     return {**manifest, "dir": BLIND_DIR}
 
 
-def _read_only_manifest(run: Run) -> dict | None:
-    """Read BASE/blind/MANIFEST.json or derive the same blind view read-only."""
+def _empty_manifest(key: dict, total: int) -> dict:
+    return {
+        "xcheck_id": key["xcheck_id"], "dir": None, "total_lanes": total,
+        "answered_count": 0, "no_answer_count": total, "auto_revealed": True,
+        "policy_violation_count": 0, "policy_warning_count": 0, "reviews": [],
+    }
+
+
+def published_manifest(run: Run) -> dict | None:
+    """Never advertise unpublished reviews. Only a zero-answer run has no bundle."""
     path = blind_dir(run.base) / "MANIFEST.json"
     try:
         data = json.loads(path.read_text(encoding="utf-8"))
-        if isinstance(data, dict) and isinstance(data.get("reviews"), list):
-            return {**data, "dir": BLIND_DIR}
+    except FileNotFoundError:
+        for name in run.lanes:
+            record = _exit_record(run, name)
+            if not isinstance(record, dict) or record.get("status") not in ("failed", "skipped", "timeout", "interrupted"):
+                return None
+        key = load_key(run.base)
+        return _empty_manifest(key, len(run.lanes)) if key else None
     except (OSError, ValueError):
-        pass
-    key = load_key(run.base)
-    if key is None:
         return None
-    ordered, violations, warnings = _ordered_answered(run, key)
-    total = len(run.lanes)
-    if not ordered:
-        return {
-            "xcheck_id": key["xcheck_id"],
-            "dir": None,
-            "total_lanes": total,
-            "answered_count": 0,
-            "no_answer_count": total,
-            "auto_revealed": True,
-            "policy_violation_count": 0,
-            "policy_warning_count": 0,
-            "reviews": [],
-        }
-    groups = _assign_groups(ordered)
-    opaque_fams = _opaque_family_labels(ordered, groups)
-    reviews = []
-    finding_entries: list[tuple[str, str, str]] = []
-    for name, bid, _family, _record in ordered:
-        src = run.result_path(name, draft=False)
-        text = src.read_text(encoding="utf-8", errors="replace") if src.is_file() else ""
-        finding_entries.append((bid, opaque_fams[bid], text))
-        status, note = _contract_summary(text, run.contract)
-        entry = {"blind_id": bid, "file": f"{bid}.md", "status": status, "contract_note": note}
-        if bid in groups:
-            entry["group"] = groups[bid]
-        reviews.append(entry)
-    out = {
-        "xcheck_id": key["xcheck_id"],
-        "dir": BLIND_DIR if blind_dir(run.base).is_dir() else None,
-        "total_lanes": total,
-        "answered_count": len(reviews),
-        "no_answer_count": total - len(reviews),
-        "policy_violation_count": violations,
-        "policy_warning_count": warnings,
-        "reviews": reviews,
-    }
-    findings_summary = summarize_findings(finding_entries)
-    if findings_summary is not None:
-        out["findings"] = findings_summary
-    return out
+    if (isinstance(data, dict) and isinstance(data.get("reviews"), list)
+            and all(isinstance(row, dict) for row in data["reviews"])):
+        return {**data, "dir": BLIND_DIR}
+    return None
 
 
 def _blind_lane_rows(run: Run, *, auto_revealed: bool) -> list[dict]:
@@ -602,7 +565,8 @@ def build_status_artifacts(run: Run, *, settled: bool, manifest: dict | None = N
     key = load_key(run.base)
     xcheck_id = (manifest or {}).get("xcheck_id") or (key or {}).get("xcheck_id") or "blind"
     if settled and manifest is None:
-        manifest = _read_only_manifest(run)
+        manifest = published_manifest(run)
+        settled = manifest is not None
     auto_revealed = bool(settled and manifest is not None and manifest.get("answered_count", 0) == 0)
     rows = _blind_lane_rows(run, auto_revealed=auto_revealed)
     payload: dict = {
@@ -788,6 +752,11 @@ def reveal(run: Run, adjudication: Path | None = None, *, as_json: bool = False)
 
     ordered, _, _ = _ordered_answered(run, key)
     expected_ids = [bid for _, bid, _, _ in ordered]
+    manifest = published_manifest(run)
+    if manifest is None or manifest.get("xcheck_id") != key["xcheck_id"] or [
+        review.get("blind_id") for review in manifest["reviews"]
+    ] != expected_ids:
+        raise ValueError("blind reviews not published or inconsistent; finish `xcheck wait` before reveal")
     rpath = reveal_path(run.base)
     existing = None
     if rpath.is_file():

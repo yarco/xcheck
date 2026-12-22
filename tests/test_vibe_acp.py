@@ -384,6 +384,7 @@ class SharedAcpProbe(unittest.TestCase):
         from xcheck import acp_probe
         with tempfile.TemporaryDirectory() as tmp:
             with acp_probe.Probe([sys.executable, "-c", "raise SystemExit(2)"], Path(tmp), dict(os.environ), 5.0) as rpc:
+                rpc.proc.wait(timeout=5)  # make the pipe failure at flush/close deterministic
                 reply = rpc.request(1, "initialize", {})
                 self.assertIn(reply.state, ("eof", "disconnected"))
                 self.assertIsNone(reply.result)

@@ -179,7 +179,7 @@ def _claude(lane: Lane) -> dict[str, float]:
             "--output-format", "stream-json", "--verbose"]
     with tempfile.TemporaryDirectory(prefix="xcheck-claude-meter-") as tmp:
         stdout, code = _probe(argv, Path(tmp), lane_env(Launch([], None, env_set=additions), Path(tmp)))
-    info, error = None, ""
+    info, error = None, None
     for line in stdout.splitlines():
         try:
             event = json.loads(line)
@@ -191,11 +191,13 @@ def _claude(lane: Lane) -> dict[str, float]:
             info = event.get("rate_limit_info")  # the latest reading wins
         elif event.get("type") == "result" and event.get("is_error"):
             error = " ".join(str(event.get("result", "")).split())[:160]
-    if CLAUDE_AUTH_FAILURE.search(error):
+    if error and CLAUDE_AUTH_FAILURE.search(error):
         raise LoginRequired(f"Claude refused xcheck's token: {claude_token.SETUP}")
+    if code != 0 or error is not None:
+        raise ValueError(f"Claude probe failed (exit {code}{'; ' + error if error else ''})")
     if info is not None:
         return claude_windows(info)
-    raise ValueError(f"Claude probe reported no rate_limit_event (exit {code}{'; ' + error if error else ''})")
+    raise ValueError("Claude probe reported no rate_limit_event")
 
 
 def _probe(argv: list[str], cwd: Path, env: dict[str, str]) -> tuple[str, int]:
@@ -250,8 +252,9 @@ GROK_REJECTED = "Grok token rejected: run grok once to refresh it, or grok login
 
 
 def _grok(lane: Lane) -> dict[str, float]:
+    from .adapters import GROK_AUTH_FILE
     try:
-        records = json.loads((Path.home() / ".grok" / "auth.json").read_text(encoding="utf-8"))
+        records = json.loads(GROK_AUTH_FILE.read_text(encoding="utf-8"))
     except FileNotFoundError:
         raise LoginRequired("no Grok login: run grok login") from None
     logins = [r for r in records.values() if isinstance(r, dict) and r.get("key")]

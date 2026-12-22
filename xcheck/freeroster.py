@@ -26,7 +26,7 @@ def provider(lane: Lane) -> str:
     """The free provider a lane spends: cline, opencode (Zen), kilo, openrouter, …"""
     if lane.kind == "cline":
         return "cline"
-    return lane.model.split("/", 1)[0] if "/" in lane.model else "opencode"
+    return lane.catalog_model.split("/", 1)[0]
 
 
 def family(lane: Lane) -> str:
@@ -102,7 +102,7 @@ def select(candidates: list[Lane], per_provider: int, seed: str, taken: Sequence
     rotated order, so the rotation decides among equally large choices."""
     if per_provider <= 0:
         return []
-    blocked = {family(l) for l in taken if l.kind in ("opencode", "cline")}
+    blocked = {family(l) for l in taken}
     names = {l.name for l in taken}
     offers: dict[str, list[Lane]] = {}
     for lane in sorted(candidates, key=lambda l: l.name):

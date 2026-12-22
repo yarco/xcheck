@@ -67,7 +67,7 @@ Example for a Claude orchestrator using an existing Codex subscription:
 
 ```bash
 xcheck run --base /tmp/agent-offload/preferences-review-1 --orch claude \
-  --lanes codex:gpt-6.2-sol:high --web packet --detach
+  --lanes codex:gpt-6.3-astra:low --web packet --detach
 # Review .packet and save ORCHESTRATOR.md before opening answers.
 xcheck wait --base /tmp/agent-offload/preferences-review-1
 ```
@@ -91,7 +91,7 @@ After settlement on multi-lane runs (blind by default unless `--no-blind`), read
 | `timeout` | An explicit limit stopped the lane; drafts are diagnostic |
 | `interrupted` | Runner was signalled or explicitly cancelled |
 
-Report every non-done lane and all policy/MCP diagnostics, including diagnostics from done lanes. Exit 0 from `run` means settlement, not universal success. Exit 2 is pre-spend refusal; wait exit 3 means still pending; 130 means the supervisor was interrupted.
+Report every non-done lane and all policy/MCP diagnostics, including diagnostics from done lanes. Exit 0 from foreground `run` or `wait` means settlement, not universal success. `run --detach` can return 0 before launch is confirmed; check its notice and retain the same BASE. Exit 2 is pre-spend refusal; wait exit 3 means still pending; 130 means the supervisor was interrupted.
 
 Check each finding's premises against the source. Reject a claim as wrong only when an observation contradicts it. Record missing evidence as uncertainty. Judge each proposed repair separately. For a simplification, verify the claimed maintenance cost and check the behavior the repair must preserve. Reuse relevant existing checks. Decide each finding on its evidence, regardless of how many lanes raise it. Report lanes with unusable answers as coverage gaps. See the protocol's [admission and verification rules](../Multi-Agent%20Cross-Check%20Protocol.md#merge).
 

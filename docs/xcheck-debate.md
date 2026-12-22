@@ -94,7 +94,7 @@ each reply actually addresses the cited premise.
 
 In each run's `ADJUDICATION.blind.md`, write normal rulings covering every
 blind ID. Include exactly one fenced `xcheck-debate` JSON array with the
-arguments worth carrying forward. Use `[]` if there are none. The example
+arguments worth carrying forward. Use `[]` if there are none. If no lane answered, no blind bundle exists. Still record `[]` and reveal with the adjudication to produce an incomplete coverage report. The example
 uses synthetic IDs. Replace them with IDs of valid answers from this round.
 
 ```xcheck-debate

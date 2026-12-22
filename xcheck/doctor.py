@@ -88,7 +88,7 @@ def check() -> int:
                   f"{adapters.FREE_ROSTER} (eligible: none)")
             bad += 1
     pins = tuple(dict.fromkeys((*adapters.DEFAULT_ROSTER, *adapters.OPT_IN)))  # a pin may also be a local default
-    providers = ({"opencode"} | {p.model.split("/", 1)[0] for p in pins if p.kind == "opencode"}) & set(models.SOURCES)
+    providers = ({"opencode"} | {freeroster.provider(p) for p in pins if p.kind == "opencode"}) & set(models.SOURCES)
     if any(p.kind == "cline" for p in pins):
         providers.add("cline")
     try:
@@ -131,11 +131,11 @@ def check() -> int:
             print(f"{label} cline pin {peer.model}: {problem or verdict}{suffix}")
             bad += bool(problem) or (verdict == "gone" and not deferred)
         elif peer.kind == "opencode":
-            provider = peer.model.split("/", 1)[0]
+            provider = freeroster.provider(peer)
             if provider not in catalogs:
-                catalogs[provider] = client_catalog(provider, report, model=peer.model)
+                catalogs[provider] = client_catalog(provider, report, model=peer.catalog_model)
             catalog, problem = catalogs[provider]
-            ok = problem is None and peer.model in catalog
+            ok = problem is None and peer.catalog_model in catalog
             verdict = verdicts.get(f"opencode:{peer.model}", "unknown")
             deferred = freeroster.is_deferred(peer)
             suffix = " (deferred)" if deferred else ""

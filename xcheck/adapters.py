@@ -320,8 +320,7 @@ def _codex_launch(lane: Lane, work: Path, message: Path, log: Path, web: bool) -
 
 
 def _opencode_model(lane: Lane) -> list[str]:
-    model = lane.model if "/" in lane.model else f"opencode/{lane.model}"
-    return ["--model", model]
+    return ["--model", lane.catalog_model]
 
 
 def _opencode_launch(lane: Lane, work: Path, message: Path, log: Path, store: Path | None = None) -> Launch:
@@ -329,13 +328,14 @@ def _opencode_launch(lane: Lane, work: Path, message: Path, log: Path, store: Pa
     agent = [sys.executable, "-I", str(BIN), "hold", "--pool", lane.pool,
              "--lease", str(log.parent), "--log", str(log), "--",
              shutil.which("opencode") or "opencode", "acp"]
+    model = lane.catalog_model
     argv = [shutil.which("acpx") or "acpx", "--agent", " ".join(_acpx_quote(a) for a in agent),
             "--cwd", str(work), *_opencode_model(lane), "--approve-all", "--auth-policy", "skip",
             "--no-terminal", "--no-fs", "--prompt-retries", "0", "--format", "json", "exec",
             "--config-option", "mode=build"]
     spec = Launch(argv, None, env_set={**_opencode_env(lane), "XCHECK_ROOT": str(ROOT),
                                        **({"OPENCODE_DB": str(store)} if store else {})})
-    if lane.model.split("/", 1)[0] in NATIVE_FREE_PROVIDERS:
+    if model.split("/", 1)[0] in NATIVE_FREE_PROVIDERS:
         spec.env_set["OPENCODE_DB"] = str(log.parent / "opencode.db")
     effort = lane.effort
     if not effort:
@@ -343,7 +343,6 @@ def _opencode_launch(lane: Lane, work: Path, message: Path, log: Path, store: Pa
         # leaves the provider's own effort. Models without variants have no
         # effort option to set.
         from .models import client_metadata
-        model = _opencode_model(lane)[1]
         try:
             metadata = client_metadata(env=lane_env(spec, work), cwd=work, model=model)
         except (OSError, subprocess.SubprocessError, ValueError) as e:

@@ -16,6 +16,7 @@ import signal
 import subprocess
 import sys
 import time
+from contextlib import ExitStack
 from pathlib import Path
 
 from . import adapters, blind as blind_mod, capacity, debate_packet, herdr, settlement, validate
@@ -54,7 +55,9 @@ MESSAGE = (
     "convened. This directory holds copies of the owner's own files, staged for you "
     "by the review harness. Read ./PACKET.md for the task, then ./PROMPT.md for the "
     "answer schema; where they disagree about output format, PROMPT.md decides. Work "
-    "from the files in this directory; {tool_scope} Connected MCP tools are "
+    "from the files in this directory; {tool_scope} Prefer relative paths such as ./evidence/; if a tool "
+    "requires an absolute path, use the exact working directory, not a reconstructed path. "
+    "Connected MCP tools are "
     "available for this review. Use them when relevant; do not send messages, "
     "change external records, or perform other external actions. {deliver}{web} "
     "For a code review, use the supplied host validation evidence. Do not repeatedly "
@@ -155,6 +158,7 @@ def start(base: Path, lanes: list[adapters.Lane], mode: str, orch: str, web: boo
               epoch=time.time(), roster_free=roster_free or [], roster_default=roster_default,
               blind=is_blind, herdr_fallback=herdr_fallback,
               accounts={n: {"name": a, "store": str(adapters.OPENCODE_ACCOUNTS[a])} for n, a in assigned.items()})
+    _alive = None
     try:
         for name in run.lanes:
             d = run.lane_dir(name)
@@ -162,15 +166,21 @@ def start(base: Path, lanes: list[adapters.Lane], mode: str, orch: str, web: boo
             (d / "message.txt").write_text(_message(web, run.lanes[name].kind, blind=is_blind), encoding="utf-8")
         if is_blind:
             blind_mod.create_key(base, run.lanes)
+        # run.json is the handoff to waiters. Custody must already be visible
+        # or a waiter can take over before a single runner has been started.
+        _alive = hold_life(base / "supervisor.alive")
+        atomic_write(base / "supervisor.pid", str(os.getpid()))
         run.save()
     except BaseException:
+        if _alive is not None:
+            _alive.close()
+            (base / "supervisor.alive").unlink(missing_ok=True)
+            (base / "supervisor.pid").unlink(missing_ok=True)
         blind_mod.key_path(base).unlink(missing_ok=True)
         shutil.rmtree(base / "lanes", ignore_errors=True)
         shutil.rmtree(base / ".packet", ignore_errors=True)
         (base / ".launched").rmdir()  # nothing started: the BASE stays usable
         raise
-    atomic_write(base / "supervisor.pid", str(os.getpid()))  # for operators; liveness is the lock
-    _alive = hold_life(base / "supervisor.alive")
     suffix = " [blind]" if run.blind else ""
     print(f"xcheck: {len(run.lanes)} lanes ({mode}{suffix}) → {', '.join(run.lanes)}", flush=True)
     if run.herdr_fallback:
@@ -415,8 +425,8 @@ def _emit_neutrality_warnings(packet_path: Path) -> None:
         print(f"xcheck: preflight neutrality warning: (+{len(warnings) - 5} more)", flush=True)
 
 
-def detach(argv: list[str], base: Path) -> int:
-    """Start `run` as a detached supervisor; return once it has launched."""
+def detach(argv: list[str], base: Path, *, foreground: bool = False) -> int:
+    """Only detached callers can return while preflight is still pending."""
     base = base.resolve()
     if not base.is_dir():
         raise RunError(f"{base} does not exist; stage PACKET.md, PROMPT.md and evidence/ there first")
@@ -429,14 +439,16 @@ def detach(argv: list[str], base: Path) -> int:
     with open(log, "ab") as out:
         p = subprocess.Popen([sys.executable, "-I", str(BIN), *argv], stdout=out, stderr=subprocess.STDOUT,
                              stdin=subprocess.DEVNULL, start_new_session=True)
-    deadline = time.time() + 30
-    while time.time() < deadline:
-        if p.poll() is not None:  # refused before launch
+    deadline = None if foreground else time.time() + 30
+    while deadline is None or time.time() < deadline:
+        code = p.poll()
+        launched_here = not reused and (base / "run.json").is_file()
+        if code is not None and (code != 0 or not launched_here or not (base / ".done").is_file()):
             with open(log, "rb") as f:
                 f.seek(offset)
                 sys.stderr.write(f.read().decode(errors="replace"))
-            return p.returncode or 2
-        if not reused and (base / "run.json").exists():
+            return code or 2
+        if launched_here:
             _emit_neutrality_warnings(base / ".packet" / "PACKET.md")
             try:
                 run = Run.load(base)
@@ -444,7 +456,9 @@ def detach(argv: list[str], base: Path) -> int:
                     print(f"xcheck: HERDR FALLBACK TO HEADLESS — {run.herdr_fallback}", flush=True)
                 elif run.mode == "herdr":
                     print(f"xcheck: Herdr panes enabled ({len(run.lanes)} lanes)", flush=True)
-                admit_deadline = min(deadline, time.time() + ADMIT_WAIT)
+                admit_deadline = time.time() + ADMIT_WAIT
+                if deadline is not None:
+                    admit_deadline = min(deadline, admit_deadline)
                 while time.time() < admit_deadline and _unadmitted_default_lanes(run):
                     time.sleep(POLL)
                 _report_default_problems(run)
@@ -454,6 +468,10 @@ def detach(argv: list[str], base: Path) -> int:
                           "xcheck wait will report any failure.", flush=True)
             except Exception:
                 pass
+            if (base / ".done").is_file():
+                if not foreground:
+                    print(render_status(Run.load(base)), flush=True)
+                return 0
             print(f"xcheck: supervisor pid {p.pid} running.\n"
                   f"Retain one completion operation: xcheck wait --base {base}\n"
                   "If this host has no completion callback, disclose pending collection; do not schedule master polling.")
@@ -478,6 +496,8 @@ def launched(base: Path) -> Run:
 
 
 def wait(base: Path, timeout: int | None) -> int:
+    if timeout is not None and timeout <= 0:
+        raise RunError("--timeout must be positive seconds")
     base = base.resolve()
     run = launched(base)
     until = time.time() + timeout if timeout else None
@@ -596,7 +616,10 @@ def _settle_dead_runner(run: Run, name: str) -> bool:
     whatever answer it had already published."""
     d = run.lane_dir(name)
     try:
-        lock = hold_life(d / "alive")
+        # Startup opens alive before flocking it. Do not mistake that interval
+        # (or a cancellation reserving the lane) for a crash.
+        with hold_life(d / "startup.lock"):
+            lock = hold_life(d / "alive")
     except BlockingIOError:
         return False  # a runner or another recovery owns settlement
     with lock:
@@ -644,19 +667,28 @@ def cancel(run: Run, name: str | None, reason: str) -> int:
         try:
             pid = json.loads((d / 'pids.json').read_text())['runner']
         except (OSError, ValueError, KeyError):
-            # No runner recorded. Holding its life lock proves none runs, and a
-            # runner that starts later finds exit.json under that lock and stops.
-            try:
-                unstarted.append((selected, hold_life(d / 'alive')))
-            except BlockingIOError:
-                raise RunError(f'{selected}: runner is starting; cancellation not sent') from None
+            unstarted.append(selected)
             continue
         cmd = _pid_cmd(pid)
         if not is_alive(d / 'alive') or not all(re.search(re.escape(value) + r"(?=[/\s'\"]|$)", cmd)
                                               for value in (str(run.base), selected)) or ' lane ' not in cmd:
             raise RunError(f'{selected}: runner identity unverified; cancellation not sent')
         targets.append((selected, d, pid))
-    # Validate the complete selection before signalling any lane.
+    # Never create an alive file during validation: even an unlocked file
+    # tells recovery a runner died. Reserve startup, then recheck every lane.
+    with ExitStack() as guards:
+        for selected in unstarted:
+            d = run.lane_dir(selected)
+            try:
+                guards.enter_context(hold_life(d / 'startup.lock'))
+            except BlockingIOError:
+                raise RunError(f'{selected}: runner is starting; cancellation not sent') from None
+            if is_alive(d / 'alive') is not None:
+                raise RunError(f'{selected}: runner is starting; cancellation not sent')
+        for selected in unstarted:
+            with hold_life(run.lane_dir(selected) / 'alive'):
+                _write_exit(run, selected, 'interrupted', f'cancelled: {reason.strip()}; no runner had started')
+            print(f'xcheck: {selected} settled; no runner had started')
     for selected, d, pid in targets:
         atomic_write(d / 'cancel.json', json.dumps(dict(reason=reason.strip(), at=now())))
     for selected, d, pid in targets:
@@ -667,10 +699,6 @@ def cancel(run: Run, name: str | None, reason: str) -> int:
             print(f'xcheck: {selected} settled; its runner had already exited')
         else:
             print(f'xcheck: {selected} recovery pending; lane custody is busy; retain xcheck wait')
-    for selected, lock in unstarted:
-        _write_exit(run, selected, 'interrupted', f'cancelled: {reason.strip()}; no runner had started')
-        lock.close()
-        print(f'xcheck: {selected} settled; no runner had started')
     return 0
 
 
@@ -737,7 +765,7 @@ def status_json(run: Run) -> str:
 
 def publish_status(run: Run, *, all_settled: bool | None = None) -> str:
     """Only the supervisor holding supervisor.alive publishes shared summaries."""
-    if blind_mod.is_active(run):
+    if run.blind:
         settled = all_settled if all_settled is not None else all(_exit_path(run, name).exists() for name in run.lanes)
         manifest = blind_mod.materialize(run) if settled else None
         payload, text = blind_mod.build_status_artifacts(run, settled=settled, manifest=manifest)

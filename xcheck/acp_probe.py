@@ -14,6 +14,7 @@ import selectors
 import signal
 import subprocess
 import time
+from contextlib import suppress
 from dataclasses import dataclass
 from functools import partial
 from pathlib import Path
@@ -75,7 +76,9 @@ class Probe:
             finally:
                 if self.proc is not None:
                     if self.proc.stdin is not None:
-                        self.proc.stdin.close()
+                        # close() can retry a buffered write after send() saw EPIPE.
+                        with suppress(BrokenPipeError):
+                            self.proc.stdin.close()
                     if self.proc.stdout is not None:
                         self.proc.stdout.close()
                     self.proc = None

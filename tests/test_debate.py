@@ -126,6 +126,20 @@ class DebateWorkflow(unittest.TestCase):
         self.assertFalse(json.loads(self.call("debate", "report", first, second))["complete"])
         self.prepare(first, second, code=2)
 
+    def test_zero_answers_report_incomplete_and_cannot_advance(self):
+        first = self.prepare()
+        p = self.xcheck("run", "--base", first, "--orch", "other", "--mode", "headless",
+                        "--skip-capacity", "--lanes", self.lanes, mode="error")
+        self.assertEqual(p.returncode, 0, p.stdout + p.stderr)
+        self.assertFalse((first / "blind").exists())
+        self.adjudicate(first, [], [])
+        report = json.loads(self.call("debate", "report", first))
+        self.assertFalse(report["complete"])
+        self.assertEqual(report["arguments"], [])
+        self.prepare(first, code=2)
+        next((first / "lanes").glob("*/exit.json")).unlink()
+        self.call("debate", "report", first, code=2)
+
     def test_refuses_incomplete_merge_and_modified_public_exchange(self):
         first = self.prepare()
         ids = self.launch(first)
