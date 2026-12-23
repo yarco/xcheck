@@ -61,7 +61,9 @@ def installation() -> str:
     if not command:
         raise ValueError("Agentastic CLI not installed")
     binary = str(Path(command).resolve())
-    with tempfile.TemporaryDirectory(prefix="xcheck-agentastic-check-") as scratch:
+    # Linux builds refuse to create their helper binaries under the system
+    # temporary directory. Keep the exact version check and probe a clean home.
+    with tempfile.TemporaryDirectory(prefix=".xcheck-agentastic-check-", dir=Path.home()) as scratch:
         home = Path(scratch)
         (home / ".agentastic").mkdir()
         if _read(binary, home, "--version") != (0, VERSION):

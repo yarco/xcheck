@@ -32,6 +32,20 @@ class Agentastic(unittest.TestCase):
         self.message = self.root / "message.txt"
         self.message.write_text("private input")
 
+    def test_installation_checks_in_a_disposable_home_not_system_tmp(self):
+        def check(binary, home, *args):
+            self.assertEqual(home.parent, self.root)
+            self.assertNotEqual(home, agentastic.HOME)
+            self.assertTrue((home / ".agentastic").is_dir())
+            return 0, {"--version": agentastic.VERSION, "--help": "--disable --no-daemon",
+                       "exec": "--json --cd --effort --model --sandbox --web-search --no-subagents "
+                               "--no-read-memories --ignore-user-config --ephemeral --skip-git-repo-check"}[args[0]]
+        with patch.object(Path, "home", return_value=self.root), \
+                patch.object(agentastic.shutil, "which", return_value="/example/agentastic"), \
+                patch.object(agentastic, "_read", side_effect=check):
+            self.assertEqual(agentastic.installation(), "/example/agentastic")
+        self.assertFalse(list(self.root.glob(".xcheck-agentastic-check-*")))
+
     def test_free_lane_is_exact_and_counts_once_with_kilo(self):
         for bad in ["agentastic:auto", "agentastic:code-free", "agentastic:particle-1:low",
                     "opencode:agentastic/particle", "agentastic:astra"]:
