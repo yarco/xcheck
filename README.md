@@ -7,7 +7,7 @@ xcheck sends an immutable packet to other coding-agent CLIs, collects their nati
 ```mermaid
 flowchart LR
     A[Operator + orchestrator] --> B[Immutable packet]
-    B --> C[Codex / Claude / Cline native streams]
+    B --> C[Codex / Claude / Cline / Agentastic native streams]
     B --> D[Grok / Agy / Devin / OpenCode / Vibe via ACP]
     B --> G[Orchestrator's independent review]
     G --> H[Save ORCHESTRATOR.md before reading answers]
@@ -17,7 +17,7 @@ flowchart LR
     H --> F
 ```
 
-Independent runs can use the same model concurrently: each lane owns a separate workspace and a crash-safe concurrency permit (two per pool by default; four for Agy). Quota checks still apply.
+Independent runs can use the same model concurrently: each lane owns a separate workspace and a crash-safe concurrency permit (two per pool by default; four for Agy, one for Agentastic). Quota checks still apply.
 
 The runner owns process control, quota admission, pool locks, snapshots, completion parsing and validation. The orchestrator owns scope, evidence, reviewer selection and judgment. There is no reviewer vote and no automatic retry of a review turn.
 
@@ -83,7 +83,7 @@ A real run consumes the selected native subscription or provider allowance. A ze
 
 ## Boundaries
 
-Supported scope is one operator on one macOS machine, with attended runs. Codex, Claude and Cline use first-party headless streams; Grok, Agy, Devin, OpenCode and Vibe use stock acpx and their native ACP servers. Optional Herdr placement needs a verified caller-context adapter; otherwise auto mode is headless.
+Supported scope is one operator on one macOS machine, with attended runs. Codex, Claude, Cline and [Agentastic](docs/reference.md#agentastic-guest-particle-1) use first-party headless streams; Grok, Agy, Devin, OpenCode and Vibe use stock acpx and their native ACP servers. Optional Herdr placement needs a verified caller-context adapter; otherwise auto mode is headless.
 
 This is not an isolation boundary for hostile evidence. Some peers retain shell, network or local-tool access beyond the packet; `--web packet` disables supported built-in web tools and requests no retrieval, but cannot enforce general network isolation. Review your configured tools and native account terms before sharing private material. Machine-local adapters, configuration, logs and transcripts belong outside version control.
 

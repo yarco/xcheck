@@ -1,6 +1,6 @@
 """Free lanes for a default run, chosen at launch from the configured free roster.
 
-The roster file supplies rotating free OpenCode and Cline lanes. With `free_lanes_per_provider` set, `xcheck run` without `--lanes` adds up
+The roster file supplies rotating free lanes. With `free_lanes_per_provider` set, `xcheck run` without `--lanes` adds up
 to that many lanes per provider. A lane is eligible only when the roster's
 latest refresh observed it working and this machine's client is ready. No two
 chosen lanes share a model family (one model served by several providers counts
@@ -24,8 +24,8 @@ PER_PROVIDER = 0  # settings: free_lanes_per_provider; 0 keeps free lanes opt-in
 
 def provider(lane: Lane) -> str:
     """The free provider a lane spends: cline, opencode (Zen), kilo, openrouter, …"""
-    if lane.kind == "cline":
-        return "cline"
+    if lane.kind in ("cline", "agentastic"):
+        return lane.kind
     return lane.catalog_model.split("/", 1)[0]
 
 
@@ -38,7 +38,7 @@ def family(lane: Lane) -> str:
 def free_shaped(lane: Lane) -> bool:
     """A selector that names a free offer by its own spelling."""
     from . import adapters
-    return lane.kind == "cline" or (lane.kind == "opencode" and (
+    return lane.kind in ("cline", "agentastic") or (lane.kind == "opencode" and (
         provider(lane) in adapters.NATIVE_FREE_PROVIDERS or lane.model.endswith((":free", "-free"))))
 
 

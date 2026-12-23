@@ -89,8 +89,7 @@ def check() -> int:
             bad += 1
     pins = tuple(dict.fromkeys((*adapters.DEFAULT_ROSTER, *adapters.OPT_IN)))  # a pin may also be a local default
     providers = ({"opencode"} | {freeroster.provider(p) for p in pins if p.kind == "opencode"}) & set(models.SOURCES)
-    if any(p.kind == "cline" for p in pins):
-        providers.add("cline")
+    providers.update(p.kind for p in pins if p.kind in ("cline", "agentastic"))
     try:
         report = models.discover(providers)
     except Exception as error:
@@ -122,13 +121,13 @@ def check() -> int:
             print(f"FAIL viktor {peer.model}: {problem}" if problem else
                   f"ok   viktor {peer.model} OAuth MCP health check passed (zero credits)")
             bad += bool(problem)
-        elif peer.kind == "cline":
+        elif peer.kind in ("cline", "agentastic"):
             problem = adapters.unavailable(peer)
-            verdict = verdicts.get(f"cline:{peer.model}", "unknown")
+            verdict = verdicts.get(f"{peer.kind}:{peer.model}", "unknown")
             deferred = freeroster.is_deferred(peer)
             suffix = " (deferred)" if not problem and deferred else ""
             label = "FAIL" if problem or (verdict == "gone" and not deferred) else "warn" if verdict == "gone" else "ok  "
-            print(f"{label} cline pin {peer.model}: {problem or verdict}{suffix}")
+            print(f"{label} {peer.kind} pin {peer.model}: {problem or verdict}{suffix}")
             bad += bool(problem) or (verdict == "gone" and not deferred)
         elif peer.kind == "opencode":
             provider = freeroster.provider(peer)

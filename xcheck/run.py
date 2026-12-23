@@ -57,8 +57,7 @@ MESSAGE = (
     "answer schema; where they disagree about output format, PROMPT.md decides. Work "
     "from the files in this directory; {tool_scope} Prefer relative paths such as ./evidence/; if a tool "
     "requires an absolute path, use the exact working directory, not a reconstructed path. "
-    "Connected MCP tools are "
-    "available for this review. Use them when relevant; do not send messages, "
+    "{tools} Do not send messages, "
     "change external records, or perform other external actions. {deliver}{web} "
     "For a code review, use the supplied host validation evidence. Do not repeatedly "
     "rerun the full test suite or repair an execution environment. Run a targeted "
@@ -295,6 +294,8 @@ def _message(web: bool, kind: str, *, blind: bool = False) -> str:
         return VIKTOR_MESSAGE.format(deliver=deliver, web=(
             " Search the web when it can settle a fact your answer depends on, and cite"
             " the URLs you relied on." if web else " Do not use web search, cloud browser, or web fetch tools."))
+    if kind == "agentastic":
+        web = False  # guest mode: packet-only even when the run allows other lanes to search
     shell = kind in ("grok", "opencode", "devin", "cline", "vibe")
     scope = SHELL_SCOPE if shell else (
         "use only tools that read (files, commands that change nothing"
@@ -305,7 +306,9 @@ def _message(web: bool, kind: str, *, blind: bool = False) -> str:
             "Do not identify which lane you are; do not sign or attribute your answer to "
             "a model, harness, or provider. " + deliver
         )
-    return MESSAGE.format(deliver=deliver, tool_scope=scope, web=(
+    tools = ("Use the read-only shell to inspect only the staged packet. No MCP or network tools."
+             if kind == "agentastic" else "Connected MCP tools are available for this review. Use them when relevant.")
+    return MESSAGE.format(deliver=deliver, tool_scope=scope, tools=tools, web=(
         " Search the web when it can settle a fact your answer depends on, and cite"
         " the URLs you relied on." if web else " Do not use web search or web fetch tools."))
 

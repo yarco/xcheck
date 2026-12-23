@@ -9,6 +9,7 @@ Each pool has one meter; only Claude's runs inference (a ~0.5k-token turn):
   opencode opt-in (no protocol meter)
   devin   no protocol meter
   cline   opt-in (no protocol meter)
+  agentastic guest-only (no protocol meter)
   vibe    opt-in (no protocol meter)
   viktor  opt-in (no protocol meter)
 
@@ -79,7 +80,7 @@ def reserve_for(lane: Lane, same_pool: int) -> float:
 
 def read(lane: Lane, same_pool: int = 1) -> Reading:
     """The lane's pool reading against its reserve. Never raises."""
-    if lane.kind in ("opencode", "devin", "cline", "vibe", "viktor"):
+    if lane.kind in ("opencode", "devin", "cline", "vibe", "viktor", "agentastic"):
         return Reading("eligible", f"{lane.kind}: no protocol meter; a quota error is the lane's error")
     reserve = reserve_for(lane, same_pool)
     try:

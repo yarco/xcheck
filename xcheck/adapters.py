@@ -1,12 +1,12 @@
 """Per-harness knowledge: how to start a lane, and how to read what it streams.
 
-Codex, Claude, Cline and Viktor run their own headless JSON streams; every
+Codex, Claude, Cline, Agentastic and Viktor run their own headless JSON streams; every
 other lane is an acpx (ACP client) exec against the harness's ACP server. The
 vendor-specific part is the command, its environment and its native policy. Every flag here was checked against CLI help and smoke runs, and
 `xcheck doctor` re-checks flags against installed help.
 
 Lanes print their answer as their final message; the one Reader below
-extracts it from the lane's stream (native for Codex, Claude, Cline and Viktor, ACP for the
+extracts it from the lane's stream (native for Codex, Claude, Cline, Agentastic and Viktor, ACP for the
 rest) and decides native completion. Grok,
 OpenCode, Cline, Devin and Vibe may write scratch files in their workspace while reviewing.
 """
@@ -26,12 +26,13 @@ from pathlib import Path
 from .environment import lane_env
 from .types import Lane, Launch
 
-KINDS = ("codex", "claude", "grok", "agy", "opencode", "devin", "cline", "vibe", "viktor")
+KINDS = ("codex", "claude", "grok", "agy", "opencode", "devin", "cline", "vibe", "viktor", "agentastic")
+FREE_KINDS = ("opencode", "cline", "agentastic")
 NATIVE_FREE_PROVIDERS = ("kilo", "experiential")
 
 DEFAULT_ROSTER = (
     Lane("codex", "gpt-6.3-astra", "low"),
-    Lane("claude", "claude-opus-5-5", "high"),
+    Lane("claude", "claude-opus-5-6", "high"),
     Lane("grok", "grok-4.7", "xhigh"),
     Lane("agy", "gemini-4-neon", "high"),
 )
@@ -65,6 +66,12 @@ def parse_lane(spec: str) -> Lane:
     if len(parts) not in (2, 3) or parts[0] not in KINDS or not parts[1]:
         raise ValueError(f"lane spec must be kind:model[:effort], kind in {KINDS}: {spec!r}")
     kind, model = parts[0], parts[1]
+    if kind == "agentastic":
+        if spec != "agentastic:particle-1":
+            raise ValueError("Agentastic supports only agentastic:particle-1 (pinned guest route)")
+        return Lane(kind, model)
+    if kind == "opencode" and model.startswith("agentastic/"):
+        raise ValueError("Use the native guest selector agentastic:particle-1")
     if kind == "opencode" and model.startswith("anyrouter/"):
         raise ValueError("AnyRouter was removed: its exhausted trial requires paid or donated-key access")
     if kind == "agy" and not model.startswith("gemini-"):
@@ -93,7 +100,7 @@ def parse_lane(spec: str) -> Lane:
 
 
 
-# Free OpenCode and Cline lanes are not hand-pinned. An external refresh writes this file
+# Free lanes are not hand-pinned. An external refresh writes this file
 # atomically: every zero-price offer whose lane ended done in that day's real
 # xcheck run. A failed refresh leaves the last good file in place. Missing or
 # unreadable means no free lanes, never a guessed list.
@@ -115,7 +122,7 @@ def parse_free_lanes(selectors) -> tuple[Lane, ...]:
             lane = parse_lane(selector)
         except (TypeError, ValueError, AttributeError):
             continue
-        if lane.kind in ("opencode", "cline") and lane not in lanes:
+        if lane.kind in FREE_KINDS and lane not in lanes:
             lanes.append(lane)
     return tuple(lanes)
 
@@ -211,6 +218,9 @@ def launch(lane: Lane, work: Path, message: Path, log: Path, web: bool,
     if lane.kind == "cline":
         from .cline import launch as cline_launch
         return cline_launch(lane, work, message, log)
+    if lane.kind == "agentastic":
+        from . import agentastic
+        return agentastic.launch(lane, work, message)
     if lane.kind == "vibe":
         return _vibe_launch(lane, work, message, log, web)
     if lane.kind == "viktor":
@@ -1042,6 +1052,9 @@ def _agy_profile(path: Path, work: Path, home: Path, uv: Path, *, loopback_netwo
 
 def unavailable(lane: Lane) -> str | None:
     """Why this lane cannot start here, before admission; None when it can."""
+    if lane.kind == "agentastic":
+        from . import agentastic
+        return agentastic.problem()
     if lane.kind == "codex":
         return None if shutil.which("codex") else "startup-unavailable: codex is not on PATH"
     if lane.kind == "claude":
@@ -1411,6 +1424,35 @@ class Reader:
                 self.error = _clip(str(error or "Cline agent error"), 300)
                 return
         return None
+
+    def _agentastic(self, o: dict) -> None:
+        """Native exec uses the Codex event grammar plus a per-thread routing receipt."""
+        from . import agentastic
+        event = o.get("type")
+        if event == "thread.started":
+            sid = o.get("thread_id")
+            if self.session_id is not None or not isinstance(sid, str) or not sid:
+                self.error = "Agentastic thread identity missing or changed"
+            else:
+                self.session_id = sid
+            return
+        if event in ("error", "turn.failed"):
+            self.error, diagnostic = agentastic.failure(str(o.get("error") or o.get("message") or ""))
+            if diagnostic:
+                self.diagnostics.append(diagnostic)
+            self.text, self.completed = "", False
+            return
+        if event == "turn.completed":
+            if self.error or self.expected_model != agentastic.MODEL or not agentastic.confirmed(self.session_id):
+                self.error = "Agentastic did not confirm the pinned Particle-1 guest route without fallback"
+                self.completed, self.text = False, ""
+                return
+            usage = o.get("usage")
+            if isinstance(usage, dict):
+                self.diagnostics.append({"kind": "agentastic_usage", **{
+                    k: usage[k] for k in ("input_tokens", "cached_input_tokens", "output_tokens")
+                    if type(usage.get(k)) is int and usage[k] >= 0}})
+        self._codex(o)
 
     def _codex(self, o: dict) -> None:
         t = o.get("type")

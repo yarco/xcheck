@@ -12,7 +12,7 @@ from pathlib import Path
 # API route. ACPX_AUTH_* is promoted by acpx into the agent environment.
 SCRUB_PREFIXES = ("HERDR_", "CLAUDE", "CODEX_COMPANION_", "CODEX_SANDBOX",
                   "CLINE_", "OPENCODE", "ACPX_", "CODEX_ACP_", "XCHECK_CODEX_",
-                  "ANTHROPIC_", "AGENT_PROXY_", "CCR_", "VIBE_", "VIKTOR_")
+                  "ANTHROPIC_", "AGENT_PROXY_", "CCR_", "VIBE_", "VIKTOR_", "AGENTASTIC_")
 SCRUB_KIND = {"grok": ("GROK_",)}  # Grok rebuilds its full env; Vibe restores only its account binding
 NO_HERDR = "/nonexistent/xcheck-lanes-have-no-herdr.sock"
 SCRUB_NAMES = {
@@ -93,6 +93,9 @@ def scrub_runner_env(lane=None, env: dict[str, str] | None = None) -> None:
 
 
 def lane_env(spec, work: Path) -> dict[str, str]:
+    if spec.kind == "agentastic":
+        # Do not expose other providers, logins, MCP config or a user shell to guest mode.
+        return {"PWD": str(work), "HERDR_SOCKET_PATH": NO_HERDR, "XCHECK_LANE": "1", **spec.env_set}
     prefixes = SCRUB_PREFIXES + SCRUB_KIND.get(spec.kind, ())
     env = {k: v for k, v in os.environ.items()
            if not k.startswith(prefixes) and k not in SCRUB_NAMES

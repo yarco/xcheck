@@ -5,7 +5,7 @@ tags: [multi-agent, cross-check, claude-code, codex, grok, agy, devin, acpx, her
 
 # Multi-Agent Cross-Check Protocol
 
-X-Check sends one immutable review packet to **other** coding agents, collects one answer file per lane, and leaves judgment to the orchestrating model. Codex, Claude and Cline use first-party headless streams; Viktor uses a cloud MCP endpoint; the remaining lanes use ACP through acpx. One lane runner serves two placements: **Herdr** (default whenever the caller verifies and readable cells fit — a right-hand side column for up to three lanes or one or more balanced dedicated tab grids for larger runs and narrow windows — showing each lane's live stream) and **headless** (child processes, used only when Herdr placement has a genuine blocker or `--mode headless` is requested).
+X-Check sends one immutable review packet to **other** coding agents, collects one answer file per lane, and leaves judgment to the orchestrating model. Codex, Claude, Cline and Agentastic use first-party headless streams; Viktor uses a cloud MCP endpoint; the remaining lanes use ACP through acpx. One lane runner serves two placements: **Herdr** (default whenever the caller verifies and readable cells fit — a right-hand side column for up to three lanes or one or more balanced dedicated tab grids for larger runs and narrow windows — showing each lane's live stream) and **headless** (child processes, used only when Herdr placement has a genuine blocker or `--mode headless` is requested).
 
 | Owner | Holds |
 |---|---|
@@ -13,7 +13,7 @@ X-Check sends one immutable review packet to **other** coding agents, collects o
 | `bin/xcheck` + `xcheck/` | everything with one mechanical right answer: exact argv, process groups, deadlines, capacity, locks, placement, stream parsing, validation, status |
 | The orchestrator | judgment: roster, packet, diagnosing a failed lane and telling the operator, premise checks, adjudication, `CONSENSUS.md` |
 
-The code never judges a finding and never retries a reviewer turn; the model never improvises process control. Native launch flags live in `xcheck/adapters.py` and `xcheck/cline.py`; the [technical reference](docs/reference.md) records why non-obvious controls exist. Read its relevant sections for native diagnostics, qualification and implementation changes; routine reviews use this note. [Runtime architecture](docs/architecture.md) maps requirements to owners, regression evidence and retirement conditions. Simplification must preserve those requirements and their motivating insights; reducing line count is not an acceptance criterion.
+The code never judges a finding and never retries a reviewer turn; the model never improvises process control. Native launch flags live in `xcheck/adapters.py`, `xcheck/cline.py` and `xcheck/agentastic.py`; the [technical reference](docs/reference.md) records why non-obvious controls exist. Read its relevant sections for native diagnostics, qualification and implementation changes; routine reviews use this note. [Runtime architecture](docs/architecture.md) maps requirements to owners, regression evidence and retirement conditions. Simplification must preserve those requirements and their motivating insights; reducing line count is not an acceptance criterion.
 
 Scope: one operator, one macOS machine, attended runs, possibly several orchestrator sessions running cross-checks at once. This public contract describes the runner and review method. Machine-local settings and optional companion automation are separate; see [Adoption](docs/adoption.md). Reboot mid-run, adversarial peers, and unattended multi-hour recovery are outside the contract.
 
@@ -27,7 +27,7 @@ The host must retain a wait or provide a verified completion callback to promise
 
 | Question | Authority and refresh rule |
 |---|---|
-| What is selected? | `adapters.py` defines defaults and the pinned opt-ins (Gemini 4 Hydrogen, Devin SWE-2 Flash Medium, Mistral Large 4, GLM 5.3 on Vibe); the local free roster supplies automatic OpenCode/Cline lanes when `free_lanes_per_provider` is set. `--add` appends explicit selectors; `BASE/run.json` records this run's exact selectors, efforts, `roster_default`, `roster_free` and settings. Default-roster edits are deliberate |
+| What is selected? | `adapters.py` defines defaults and the pinned opt-ins (Gemini 4 Hydrogen, Devin SWE-2 Flash Medium, Mistral Large 4, GLM 5.3 on Vibe); the local free roster supplies automatic OpenCode/Cline/Agentastic lanes when `free_lanes_per_provider` is set. `--add` appends explicit selectors; `BASE/run.json` records this run's exact selectors, efforts, `roster_default`, `roster_free` and settings. Default-roster edits are deliberate |
 | What can launch now? | Fresh native startup/model inventory and capacity checks under admission; failed reads mean unknown, not absent |
 | What is free now? | Provider prices and served IDs from `xcheck models`. No saved-price fallback. A free roster records dated lane-check results, never authoritative prices. Native client cache is advisory support metadata only |
 | What did peers review? | `BASE/.packet`, captured at launch; later edits to inputs or reused lane workspaces cannot revise it |
@@ -50,7 +50,7 @@ xcheck wait --base /tmp/agent-offload/<slug>
 
 1. **Stage** `BASE=/tmp/agent-offload/<slug>/` (Packet below). Stage and launch before loading unrelated material: every later return re-sends the whole context.
 2. **Record** BASE, roster and the exact command in the existing task tracker or chat before spending. `run.json` persists the settings; write no separate handoff for a run.
-3. **Announce & report default-roster problems immediately**: `Fan-out: N peers → <lanes>. Not peers: <harness> (<why>)`. Before or at launch, check `xcheck capacity` (auto-rotating Agy via `agy-rotate auto` if Agy is below reserve) and inspect `xcheck run`'s immediate `DEFAULT-ROSTER PROBLEM` admission output. If any default-roster lane (`codex-gpt-6.3-astra-low`, `claude-opus-5-5-high`, `grok-4.7-xhigh`, `agy-gemini-4-neon-high`, excluding the orchestrator) is `reserve-low`, `auth-required`, `capacity-unknown`, or fails at startup/admission, **tell the operator immediately at launch** with its exact cause and fix — never wait for the remaining lanes to finish before surfacing a broken default-roster lane.
+3. **Announce & report default-roster problems immediately**: `Fan-out: N peers → <lanes>. Not peers: <harness> (<why>)`. Before or at launch, check `xcheck capacity` (auto-rotating Agy via `agy-rotate auto` if Agy is below reserve) and inspect `xcheck run`'s immediate `DEFAULT-ROSTER PROBLEM` admission output. If any default-roster lane (`codex-gpt-6.3-astra-low`, `claude-opus-5-6-high`, `grok-4.7-xhigh`, `agy-gemini-4-neon-high`, excluding the orchestrator) is `reserve-low`, `auth-required`, `capacity-unknown`, or fails at startup/admission, **tell the operator immediately at launch** with its exact cause and fix — never wait for the remaining lanes to finish before surfacing a broken default-roster lane.
 4. **Review in parallel.** Launch once with `--detach` or a nonblocking host job. As soon as the lanes start, the orchestrator personally reviews the same `BASE/.packet` against the same requirements. Do not wait for peer results first. Read no peer answers, drafts, streams or pane contents, even if a lane finishes early. Use read-only evidence and isolated checks; leave the reviewed tree and packet unchanged until adjudication.
 
    Before opening results, write `BASE/ORCHESTRATOR.md` once, outside the packet. Record the scope, verdict, concrete findings with evidence and proposed checks (or explicitly none), and uncertainties. Keep this first assessment unchanged; record later corrections in the adjudication. If no overlap was possible, do the pass before reading answers and disclose that timing. If already exposed to answers, label the pass non-blind. A refused launch is not a review. This pass is not a peer lane, a substitute for absent reviewers, or a reason to override `--orch`.
@@ -67,6 +67,7 @@ xcheck wait --base /tmp/agent-offload/<slug>
    | Agy | retain a host completion job; `--orch agy` drops every Agy lane |
    | Devin | retain a host completion job; `--orch devin` drops Devin lanes |
    | Cline | retain a host completion job if available; otherwise detach and report BASE pending. `--orch cline` drops Cline lanes |
+   | Agentastic | retain one wait; `--orch agentastic` drops Agentastic lanes |
    | Vibe | retain a host completion job if available; otherwise detach and report BASE pending. `--orch vibe` drops Vibe lanes |
    | anything else | `--orch other`; one retained wait/completion callback. Without that capability, detach and disclose pending collection. Never claim a different harness to bypass exclusion |
 
@@ -86,7 +87,7 @@ Foreground `run` waits through preflight. Exit 0 from foreground `run` or `wait`
 | Lane | Pool |
 |---|---|
 | `codex-gpt-6.3-astra-low` | codex |
-| `claude-opus-5-5-high` | claude |
+| `claude-opus-5-6-high` | claude |
 | `grok-4.7-xhigh` | grok |
 | `agy-gemini-4-neon-high` | agy-gemini |
 
@@ -128,11 +129,11 @@ lanes run in Vibe's YOLO (`auto-approve`) mode with web search on
 the active Vibe account and draw on that account's plan usage; see the
 [Vibe contract](docs/reference.md#vibe). Gemini Neon, Carbon and Hydrogen
 draw from the same Gemini quota buckets. Set `free_lanes_per_provider` to draw up to
-that many OpenCode/Cline lanes per provider from the local roster's latest
+that many free lanes per provider from the local roster's latest
 successful observations. Offers in `adapters.DEFERRED` are held out of automatic
 selection while remaining selectable with `--add` or `--lanes`. The selector
 rotates choices per run and avoids model families already selected with `--add`. Each automatic lane needs
-current zero-price confirmation before inference. Keep rotating OpenCode and Cline offers out of `default_lanes`.
+current zero-price confirmation before inference. Keep rotating offers out of `default_lanes`.
 Both default runs and `doctor` reject those pins. See the [selection rule](docs/local-integration.md). Live
 `xcheck models` discovery checks provider-owned prices and served IDs without
 inference; it does not certify tool use or review quality. Trial credits are not
@@ -142,6 +143,13 @@ standing free access. Check data terms before sharing any packet.
 formats, free eligibility, exact effort syntax, native version observations and
 provider distinctions. Prefer a small set of qualified, distinct reviewers over
 launching every available offer; same-family routes remain correlated.
+
+### Agentastic guest Particle-1
+
+`--add agentastic:particle-1` selects the dedicated guest route. Use only
+material safe for provider retention and training. This lane has a read-only
+shell and no web tools. The free roster treats it and Kilo's Particle-1 as
+one family. See [admission and completion](docs/reference.md#agentastic-guest-particle-1).
 
 ### Cline free models
 
@@ -208,7 +216,7 @@ Copy [examples/PROMPT.md](examples/PROMPT.md) to `BASE/PROMPT.md`.
 
 The markers are literal lines: no period, code fence, quote or explanation after `RESULT_COMPLETE` / `RESULT_INVALID`. PROOF is `6) PROOF: <token>`, or a bare `6) PROOF` heading followed by the token alone or by a `PROOF: <token>` line (bold, bullets or backticks around either are fine); anything else after `PROOF:` is compared as the token and fails, and so does pasting the whole proof file. The last PROOF line decides, so findings may quote PROOF lines. An answer also needs review text beyond the heading, PROOF and marker. `tests/test_laws.py` states the whole grammar as properties.
 
-**What every lane is told** (`run.MESSAGE`): the owner convened the review; read `PACKET.md` then `PROMPT.md` (PROMPT decides format); work from the staged directory; connected MCP tools are available, external actions (sending messages, changing records) are not; nobody answers questions mid-review. Codex, Claude and Agy use tools that read (plus web in live mode); Grok, OpenCode, Cline, Devin and Vibe may also run Bash and write disposable scratch inside their own workspace, never the staged files. Every lane prints the answer as its final message; only native turn completion publishes it, so a complete-looking draft is not a publication signal.
+**What every lane is told** (`run.MESSAGE`): the owner convened the review; read `PACKET.md` then `PROMPT.md` (PROMPT decides format); work from the staged directory; use only enabled tools, external actions (sending messages, changing records) are not; nobody answers questions mid-review. Codex, Claude and Agy use tools that read (plus web in live mode); Agentastic uses only read-only commands on the packet; Grok, OpenCode, Cline, Devin and Vibe may also run Bash and write disposable scratch inside their own workspace, never the staged files. Every lane prints the answer as its final message; only native turn completion publishes it, so a complete-looking draft is not a publication signal.
 
 **What `run` adds to BASE**: `run.json` (roster, contract, settings, `blind` boolean, and any Zen account assignment fixed at launch; Herdr pane ids added as panes are created; never contains blind IDs), `lanes/<lane>/` (`message.txt`, `staged` stamp, `pids.json`, `exit.json`, `stream.jsonl` + `view.log`, `stderr.log`, `harness.log` where the CLI supports one, plus `answer.md` or `draft.md` in blind mode), and supervisor-published `STATUS.json` / `STATUS.md` (one row per selected lane, skipped ones included). On multi-lane runs (default blind unless `--no-blind`), `run` also writes `BASE/.blind-key.json` (`0600`) once at launch with CSPRNG blind IDs (`r-<8-hex>`) and a persisted shuffle order; once every lane settles (never on partial/interrupted runs), the supervisor atomically publishes `BASE/blind/` (`MANIFEST.md`, `MANIFEST.json`, and verbatim `r-<8-hex>.md` files stamped with one uniform `mtime` and pure `validate.check` contract notes, plus opaque family `group` tags when ≥2 answering lanes share a model family). When 0 lanes answer, the run auto-reveals with full named rows; with ≥1 answer, answering lanes appear as `answered` (no `done`/`invalid` split, `seconds`, accounts, or notes) until read-only `xcheck status --base B --reveal [--adjudication FILE]` records `BASE/reveal.json` (`0600`) once and prints full attribution, correlation groups, drafts, and diagnostics without rewriting `STATUS.*`. Single-lane and `--no-blind` runs write `RESULT-<lane>.md` and named `STATUS.*` directly (with `lane (account)` for assigned Zen lanes). Peers work in separate `/tmp/agent-offload/.lanes/<run-key>/<pool>/<lane>/` workspaces. The run key is the SHA-256 of the canonical BASE path, so arbitrary slug characters do not reach native workspace controls. `run.json` records the actual workspace paths; old records retain their original layout when read. Another run never restages this workspace. The immutable review evidence remains in `BASE/.packet`. Artifacts stay under the run root; never commit run directories or private review packets.
 
@@ -248,7 +256,7 @@ under pool custody immediately before spend. Admission requires more than 10%
 remaining, or `min(90, 5 + 5n)%` for `n` occupied Agy permits observed at
 admission across all runs. A failed read is `capacity-unknown`; rejected login
 is `auth-required`; insufficient reserve is `reserve-low`. All skip before
-review inference, with no fallback meter. Devin, OpenCode, Cline, Vibe and Viktor have no
+review inference, with no fallback meter. Devin, OpenCode, Cline, Agentastic, Vibe and Viktor have no
 protocol quota meter; a concurrency limit does not establish available allowance.
 A reading cannot guarantee later provider access.
 
@@ -265,8 +273,8 @@ locked-Keychain handling and explicitly supplied usage readings.
 ## Locking and liveness
 
 Cooperating runs share host-local pools with bounded **lane** concurrency, not
-run-level exclusion. The default is two lanes per pool and four for
-`agy-gemini`. Optional `pool_concurrency`
+run-level exclusion. The default is two lanes per pool, four for
+`agy-gemini` and one for `agentastic`. Optional `pool_concurrency`
 settings override these operating limits; they are not measured provider ceilings.
 Every lane consumes one permit, including siblings in the same run. A free permit
 and successful admission checks allow another run's same model to start immediately.
@@ -316,7 +324,7 @@ offline demo.
 | I7 | Only a natively completed final message is an answer; a prior termination decision cannot be erased by recovery | `adapters.Reader`, `settlement.py`, `validate.py` |
 | I8 | One launch per BASE; reattachment never relaunches | `.launched`, `wait` |
 | I9 | Kernel locks, never PIDs or the process table, prove a live holder | `alive` and pool `flock`s |
-| I10 | One runner, one `Reader` (native for Codex, Claude, Cline and Viktor; ACP for the rest) and one settlement/validation path serve every lane in both placements | `xcheck lane`, `settlement.py` |
+| I10 | One runner, one `Reader` (native for Codex, Claude, Cline, Agentastic and Viktor; ACP for the rest) and one settlement/validation path serve every lane in both placements | `xcheck lane`, `settlement.py` |
 | I11 | Exact harness, selector and requested effort are preserved; normalized labels cannot collide within a roster | `run.json`, argv, `adapters.Lane.name`, duplicate-name preflight |
 | I12 | Local supervision invokes no model; the orchestrator reviews in parallel, then resumes only for terminal events or an explicit request | one retained host operation/verified completion callback; disclose unsupported hosts |
 | I13 | Orchestrator control variables are scrubbed; provider keys are retained only for the explicitly selected OpenCode provider; the runner sets `OPENCODE_DB` for an assigned Zen store | lane environment scrub, provider allowlist and account assignment |
@@ -353,7 +361,7 @@ offline demo.
 Stock acpx transports Grok, Agy, Devin, OpenCode and Vibe. xcheck retains admission,
 pool custody, snapshots, environment policy, answer selection and validation.
 ACP does not standardize native sandboxes, credentials or vendor configuration;
-`end_turn` alone is not a valid review. Codex, Claude and Cline use native streams.
+`end_turn` alone is not a valid review. Codex, Claude, Cline and Agentastic use native streams.
 See [transport responsibilities](docs/reference.md#acpx-boundary); never use acpx's
 built-in Codex/Claude aliases, which resolve dependency ranges at launch.
 

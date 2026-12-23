@@ -10,7 +10,7 @@ Optional `~/.config/xcheck/config.json` is read at each command invocation. `XCH
 {
   "default_lanes": [
     "codex:gpt-6.3-astra:low",
-    "claude:claude-opus-5-5:high"
+    "claude:claude-opus-5-6:high"
   ],
   "caller_context_helper": "~/.local/libexec/xcheck-caller-context",
   "free_roster": "~/.local/state/xcheck/free-roster.json",
@@ -132,6 +132,12 @@ A clone and `examples/offline_demo.py` do not switch the real installed runtime.
 4. Qualify changed native adapters with a small complete packet and actual tools in each supported placement. Do not infer live tool compatibility from fixtures alone.
 
 If another session owns uncommitted source changes, leave its installation/source record alone until those changes can be integrated deliberately. Source digest mismatch is a readiness gap, not permission to overwrite them.
+
+### Agentastic guest reviewer
+
+Install the [standalone CLI](https://www.agentastic.dev/docs/installation#install-the-agentastic-cli) (`brew install agentasticai/tap/agentastic` on macOS). Check `xcheck models --provider agentastic` for `agentastic:particle-1`. Select it with `--add agentastic:particle-1` or use `--lanes agentastic:particle-1` alone. Never put it in `default_lanes`. Automatic selection requires a separately qualified roster entry.
+
+The CLI manages a dedicated per-host guest profile at `~/.local/state/xcheck/agentastic-guest`, separate from interactive accounts. Do not sign in there, add a key, copy guest state between hosts, or reset it on refusal. After an upgrade requalify the new version, native route receipt and read-only commands in both placements. Check [data retention and admission](reference.md#agentastic-guest-particle-1) before sending a packet.
 
 ### Cline account for free reviewers
 

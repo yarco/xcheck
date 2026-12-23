@@ -25,7 +25,8 @@ from html.parser import HTMLParser
 from pathlib import Path
 from urllib.parse import urlencode, urlsplit
 
-from .adapters import NATIVE_FREE_PROVIDERS, parse_lane
+from . import agentastic
+from .adapters import FREE_KINDS, NATIVE_FREE_PROVIDERS, parse_lane
 from .environment import lane_env
 
 # Zen's live model list and deployed documentation. No source-branch prices.
@@ -36,6 +37,8 @@ KILO = "https://api.kilo.ai/api/gateway/models"
 EXPERIENTIAL = "https://api.experientiallabs.ai/api/v1/models"
 CLINE = "https://api.cline.bot/api/v1/ai/cline/recommended-models"
 SOURCES = {
+    "agentastic": {"format": "agentastic", "models_url": agentastic.OFFER,
+                   "docs_url": agentastic.DOCS, "auth_env": []},
     "cline": {"format": "cline", "models_url": CLINE,
               "docs_url": "https://docs.cline.bot/getting-started/free-models", "auth_env": []},
     "opencode": {"format": "zen", "models_url": ZEN, "docs_url": ZEN_DOCS,
@@ -416,7 +419,7 @@ def roster_price_problem(lane) -> str | None:
     if provider in NATIVE_FREE_PROVIDERS:
         return None  # launch builds the provider config from its live free inventory
     source = SOURCES.get(provider)
-    if source is None or source["format"] == "cline":
+    if source is None or source["format"] in ("cline", "agentastic"):
         return "inventory-unknown: no trusted price source for this OpenCode provider"
     try:
         payload = fetch(source["models_url"])
@@ -653,6 +656,10 @@ def sources(path: Path | None = None) -> dict:
             raise ValueError("sources file must map provider IDs to source definitions")
         result.update(extra)
     for provider, source in result.items():
+        if provider == "agentastic" or source["format"] == "agentastic":
+            if provider != "agentastic" or source != SOURCES["agentastic"]:
+                raise ValueError("Agentastic requires its canonical primary source")
+            continue
         if parse_lane(f"opencode:{provider}/model").model != f"{provider}/model" or "/" in provider:
             raise ValueError("invalid source provider ID")
         if source["format"] not in ("zen", "priced-json", "cline", *NATIVE_FREE_PROVIDERS):
@@ -684,6 +691,11 @@ def discover(providers: set[str] | None = None, source_file: Path | None = None)
         # rows (exact served ids and whether each provider price is zero).
         read = reads[provider] = {"status": "failed", "rows": []}
         try:
+            if provider == "agentastic":
+                offers, observation = agentastic.discover(fetch(agentastic.OFFER, as_json=False))
+                read.update(observation)
+                result.extend(offers)
+                continue
             if source["format"] == "experiential":
                 bearer = experiential_key()
                 if not bearer:
@@ -807,9 +819,9 @@ def pin_status(report: dict, pins) -> dict:
     reads = report.get("providers") or {}
     verdicts = {}
     for lane in pins:
-        if lane.kind not in ("opencode", "cline"):
+        if lane.kind not in FREE_KINDS:
             continue
-        provider, _, ident = lane.catalog_model.partition("/") if lane.kind == "opencode" else ("cline", "", lane.model)
+        provider, _, ident = lane.catalog_model.partition("/") if lane.kind == "opencode" else (lane.kind, "", lane.model)
         read = reads.get(provider) or {}
         verdict = "unknown"
         if read.get("status") == "ok":
@@ -836,8 +848,8 @@ def classify_roster(report: dict, pins, deferred) -> dict:
     `unknown` and prints no missing line; neither may delete a pin. The
     `verdicts` map is the `pin_status` result callers print per pin.
     """
-    pin_set = {f"{lane.kind}:{lane.catalog_model}" for lane in pins if lane.kind in ("opencode", "cline")}
-    deferred_set = {f"{lane.kind}:{lane.catalog_model}" for lane in deferred if lane.kind in ("opencode", "cline")}
+    pin_set = {f"{lane.kind}:{lane.catalog_model}" for lane in pins if lane.kind in FREE_KINDS}
+    deferred_set = {f"{lane.kind}:{lane.catalog_model}" for lane in deferred if lane.kind in FREE_KINDS}
     marks = {}
     for row in report.get("models") or []:
         selector = row["selector"]

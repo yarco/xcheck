@@ -1,7 +1,7 @@
 {
   "default_lanes": [
     "codex:gpt-6.3-astra:low",
-    "claude:claude-opus-5-5:high"
+    "claude:claude-opus-5-6:high"
   ],
   "opencode_accounts": {
     "a": "/absolute/path/to/opencode-a.db",

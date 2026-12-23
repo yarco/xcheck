@@ -27,7 +27,7 @@ settled before the runner releases its permit.
 |---|---|---|
 | `types.py` | Lane identity, pool identity, launch value | Availability, liveness, review validity |
 | `environment.py` | Scrub inherited control/routing; apply deliberate launch environment | Account recovery or process lifetime |
-| `adapters.py`, `cline.py`, `viktor.py` | Explicit native launch policy, roster, stream semantics, Viktor OAuth MCP transport and remote packet packaging | Supervisor lifecycle or review merit |
+| `adapters.py`, `agentastic.py`, `cline.py`, `viktor.py` | Explicit native launch policy, roster, stream semantics, Viktor OAuth MCP transport and remote packet packaging | Supervisor lifecycle or review merit |
 | `acp_probe.py` | Bounded raw-stdio JSON-RPC probe and process-group teardown shared by ACP admission checks | Vendor semantics or lane execution |
 | `grok.py`, `agy.py`, `devin.py`, `vibe.py` | Vendor-specific, inference-free admission observations, lane homes and pure native error parsers | Generic lane termination |
 | `models.py` | Provider-owned price/access observations and client metadata | Reviewer quality or stale-price authorization |

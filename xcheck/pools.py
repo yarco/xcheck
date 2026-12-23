@@ -15,7 +15,7 @@ from pathlib import Path
 POLL = 0.2
 GATE_POLL = 0.05
 DEFAULT_LIMIT = 2
-LIMITS = {"agy-gemini": 4}
+LIMITS = {"agy-gemini": 4, "agentastic": 1}
 OWNER = "xcheck-lane-permits-v1"
 
 
